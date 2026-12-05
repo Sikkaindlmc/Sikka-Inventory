@@ -46,7 +46,7 @@ Collections: users, plants, materials, binranges, qtytypes, categories, transact
 
 1. Push the project to a Git provider and import it in Vercel.
 2. Set the project root to the repository root. Vercel detects the Next.js framework and uses `npm run build`.
-3. Add `MONGODB_URI`, `MONGODB_DB`, and `JWT_SECRET` to Vercel Project Settings → Environment Variables for Production (and Preview only if needed). For the first admin seed, also set `ADMIN_FULLNAME`, `ADMIN_USERNAME`, and `ADMIN_PASSWORD`.
+3. Add `MONGODB_URI`, `MONGODB_DB`, and `JWT_SECRET` to Vercel Project Settings → Environment Variables for Production (and Preview only if needed). Replace the URI's `<db_username>` and `<db_password>` placeholders with the Atlas database user's credentials, URL-encode special characters in the password, and do not include a database path. For the first admin seed, also set `ADMIN_FULLNAME`, `ADMIN_USERNAME`, and `ADMIN_PASSWORD`.
 4. Deploy. The application stores no uploaded files on disk; plant logos are resized to JPEG and stored as base64 in MongoDB.
 5. To seed the first admin against production, run the seed script from a trusted local environment with the production values in `.env.local`; the script skips an existing admin unless `--reset` is passed.
 

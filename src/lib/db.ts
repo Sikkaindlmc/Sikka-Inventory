@@ -113,14 +113,14 @@ export async function connectDB({ logSuccess = true }: { logSuccess?: boolean } 
   const uri = process.env.MONGODB_URI;
   const dbName = process.env.MONGODB_DB;
   const jwtSecret = process.env.JWT_SECRET;
-  if (!uri) throw new Error("MONGODB_URI is not set in .env.local.");
+  if (!uri) throw new Error("MONGODB_URI is not set in the runtime environment.");
   if (/[<>]/.test(uri)) {
-    throw new Error("MONGODB_URI contains a placeholder in .env.local. Set the Atlas connection string and URL-encode its password.");
+    throw new Error("MONGODB_URI contains a placeholder. Set the Atlas connection string and URL-encode its password.");
   }
-  if (!dbName) throw new Error("MONGODB_DB is not set in .env.local.");
-  if (/[<>]/.test(dbName)) throw new Error("MONGODB_DB contains a placeholder in .env.local.");
-  if (!jwtSecret) throw new Error("JWT_SECRET is not set in .env.local.");
-  if (/[<>]/.test(jwtSecret)) throw new Error("JWT_SECRET contains a placeholder in .env.local.");
+  if (!dbName) throw new Error("MONGODB_DB is not set in the runtime environment.");
+  if (/[<>]/.test(dbName)) throw new Error("MONGODB_DB contains a placeholder.");
+  if (!jwtSecret) throw new Error("JWT_SECRET is not set in the runtime environment.");
+  if (/[<>]/.test(jwtSecret)) throw new Error("JWT_SECRET contains a placeholder.");
   if (cached.conn) return cached.conn;
   if (!cached.promise) {
     cached.promise = mongoose.connect(uri, {
