@@ -1,0 +1,70 @@
+import { z } from "zod";
+import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isInternalTransfer } from "@/lib/transitType";
+import { normalizeDuplicateValue } from "@/lib/duplicateValidation";
+
+export const loginSchema = z.object({
+  username: z.string().trim().min(1, "Enter your username."),
+  password: z.string().min(1, "Enter your password.")
+});
+
+const movementInputSchema = z.object({
+  type: z.enum(["INWARD", "OUTWARD"]),
+  plantCode: z.string().trim().min(1),
+  binNo: z.string().trim().toUpperCase().regex(/^[A-Z]*[0-9]+$/),
+  materialId: z.string().regex(/^[a-fA-F0-9]{24}$/).transform(value => value.toLowerCase()),
+  stackCardId: z.string().min(1),
+  requestId: z.string().regex(/^[a-fA-F0-9]{24}$/, "Invalid transaction request."),
+  transitType: z.string().trim().min(1).max(100),
+  qty: z.unknown(),
+  truckNo: z.string().trim().max(80).optional().default(""),
+  documentNo: z.string().trim().max(80).optional().default(""),
+  dateTime: z.coerce.date()
+}).strict().superRefine((input, ctx) => {
+  const quantity = typeof input.qty === "number"
+    ? input.qty
+    : typeof input.qty === "string" && input.qty.trim()
+      ? Number(input.qty)
+      : Number.NaN;
+  if (!Number.isFinite(quantity) || quantity <= 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: input.type === "INWARD" ? INVALID_INWARD_QUANTITY : INVALID_OUTWARD_QUANTITY,
+      path: ["qty"]
+    });
+  }
+});
+
+export const movementSchema = movementInputSchema.transform(input => {
+  const qty = typeof input.qty === "number" ? input.qty : Number(input.qty);
+  const omitVehicleDetails = isInternalTransfer(input.transitType);
+  return {
+    ...input,
+    qty,
+    truckNo: omitVehicleDetails ? "" : input.truckNo,
+    documentNo: omitVehicleDetails ? "" : input.documentNo
+  };
+});
+
+export function stackCardMatchesMovementSelection(
+  stackCard: { plantCode: string; binNo: string; materialId: unknown },
+  selection: { plantCode: string; binNo: string; materialId: string }
+) {
+  return stackCard.plantCode === selection.plantCode &&
+    normalizeDuplicateValue(stackCard.binNo) === normalizeDuplicateValue(selection.binNo) &&
+    String(stackCard.materialId).toLowerCase() === selection.materialId.toLowerCase();
+}
+
+export const masterSchema = z.object({
+  kind: z.enum(["plants", "materials", "bin-ranges", "qty-types", "categories"]),
+  id: z.string().optional(),
+  data: z.record(z.unknown())
+});
+
+export function validateLogo(value: unknown) {
+  if (typeof value !== "string") throw new Error("Logo must be an image no larger than 1 MB.");
+  if (!value) return;
+  const match = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  if (!match) throw new Error("Upload a valid image file.");
+  const bytes = Buffer.from(match[2], "base64").byteLength;
+  if (bytes > 1024 * 1024) throw new Error("Logo must be an image no larger than 1 MB.");
+}

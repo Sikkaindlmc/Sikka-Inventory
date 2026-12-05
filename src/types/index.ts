@@ -1,0 +1,35 @@
+import type { TransitType } from "@/lib/transitType";
+export type User = { id: string; fullName: string; username: string; role: "admin" | "sub-user"; accessPages: string[]; accessPlants: string[]; categoryPermissions?: string[]; language?: "en" | "hi"; profilePhotoUpdatedAt?: string };
+export type CategoryMasterPlant = Pick<Plant, "_id" | "plantCode" | "companyName">;
+export type CategoryMasterRecord = {
+  _id: string;
+  plantId: CategoryMasterPlant | string;
+  categoryName: string;
+  historicalNames?: string[];
+  status: "Active" | "Inactive";
+  createdBy: { id: string; fullName: string };
+  createdAt: string;
+  updatedBy?: { id: string; fullName: string };
+  updatedAt?: string;
+  deletedBy?: { id: string; fullName: string };
+  deletedAt?: string;
+};
+export type Plant = { _id: string; plantCode: string; companyName: string; companyLogo?: string; plantAddress: string; careOf?: string; active?: boolean };
+export type Material = { _id: string; plantCode: string; plantCodes?: string[]; materialCode: string; materialName: string; qtyType: string; packWeight: number; loose: boolean; category: string[]; active?: boolean };
+export type BinRange = { _id: string; plantCode: string; from: string; to: string; prefix: string; fromSequence: number; toSequence: number; active?: boolean };
+export type DashboardRow = { plantCode: string; materialId: string; materialCode: string; materialName: string; qtyType: string; good: number; damage: number; rejection: number; total: number; weightMT: number; categories: Record<string, number> };
+export type DashboardPlantTotal = { plantCode: string; plantName: string; balanceQty: number; weightMT: number; categoryCount: number; categories: { categoryName: string; quantity: number; unit: string }[] };
+export type EditHistory = { editedBy: { id: string; fullName: string }; editedAt: string; previousValues: Record<string, unknown> };
+export type StackCard = { _id: string; plantCode: string; binNo: string; binNoNormalized: string; binPrefix: string; binSequence: number; materialCodeNormalized: string; categoryNormalized: string; materialId: Material | string; categoryId?: string; category: string; qtyType: string; openingQty: number; openingDateTime: string; balance?: number; createdBy: { id: string; fullName: string }; createdAt: string; editedBy?: { id: string; fullName: string }; editedAt?: string; editHistory: EditHistory[] };
+export type TransitTypeRecord = { _id: string; plantCode: string; materialId: Material | string; inventoryType: "INWARD" | "OUTWARD"; transitType: string; normalizedTransitType?: string };
+export type Tx = { _id: string; stackCardId?: string; relatedTransactionCount?: number; type: "OPENING" | "INWARD" | "OUTWARD"; transitType?: TransitType; plantCode: string; binNo: string; binPrefix: string; binSequence: number; materialId: Material | string; category: string; qty: number; truckNo: string; documentNo: string; remarks?: string; dateTime: string; createdBy: { userId?: string; fullName: string }; balance: number; balanceWeight: number; isDeleted: boolean; deletedBy?: { id: string; fullName: string }; deletedAt?: string; deleteReason?: string; editedBy?: { id: string; fullName: string }; editedAt?: string; editHistory: EditHistory[] };
+export type MasterKind = "plants" | "materials" | "bin-ranges" | "qty-types" | "categories";
+export type MasterItem = Plant | Material | BinRange | { _id: string; name: string; active?: boolean };
+export type StockOptions = { plants: Plant[]; bins: BinRange[]; materials: Material[] };
+export type StackCardData = { stackCard: StackCard; plant: Plant; material: Material; rows: Tx[]; balance: number };
+export type StockReportData = { rows: { plantCode: string; binNo: string; materialCode: string; materialName: string; qtyType: string; category: string; quantity: number; weightMT: number }[]; totalQty: number; totalWeightMT: number };
+export const qtyTypes = ["MT", "Box", "Bag", "CAN", "Drum", "Pcs"];
+export const categories = ["Good", "Damage", "Rejection"];
+export const masterTabs: { id: MasterKind | "transit-types" | "category-master"; label: string }[] = [
+  { id: "plants", label: "Plant Master" }, { id: "materials", label: "Material Master" }, { id: "bin-ranges", label: "BIN Master" }, { id: "transit-types", label: "Transit Type" }, { id: "category-master", label: "Category Master" }
+];

@@ -1,0 +1,551 @@
+.sikka-login-page {
+  --sikka-login-navy: #123b66;
+  --sikka-login-blue: #0a6ed1;
+  --sikka-login-light-blue: #eaf3fc;
+  --sikka-login-background: #f5f7fa;
+  --sikka-login-main-text: #1d2939;
+  --sikka-login-secondary-text: #667085;
+  --sikka-login-border: #dce3ea;
+  --sikka-login-success: #188918;
+  --sikka-login-error: #d32f2f;
+  display: grid;
+  min-height: 100svh;
+  grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+  background: var(--sikka-login-background);
+  color: var(--sikka-login-main-text);
+  font-family: Inter, "Segoe UI", Arial, sans-serif;
+}
+
+.sikka-login-brand {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  min-width: 0;
+  min-height: 100svh;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  padding: clamp(32px, 5vw, 72px);
+  background:
+    radial-gradient(ellipse at 86% 18%, rgb(101 177 239 / 24%), transparent 29%),
+    radial-gradient(ellipse at 18% 83%, rgb(73 146 207 / 22%), transparent 34%),
+    linear-gradient(135deg, #123b66 0%, #0a6ed1 100%);
+  color: #ffffff;
+}
+
+.sikka-login-brand::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background-image:
+    linear-gradient(rgb(255 255 255 / 5%) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(255 255 255 / 5%) 1px, transparent 1px);
+  background-position: center;
+  background-size: 58px 58px;
+  content: "";
+  mask-image: linear-gradient(115deg, transparent 9%, #000000 100%);
+  opacity: 0.4;
+}
+
+.sikka-login-brand::after {
+  position: absolute;
+  z-index: -1;
+  right: -210px;
+  bottom: -250px;
+  width: 580px;
+  height: 580px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 50%;
+  box-shadow: 0 0 0 54px rgb(255 255 255 / 3%), 0 0 0 108px rgb(255 255 255 / 2%);
+  content: "";
+}
+
+.sikka-login-brand-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.sikka-login-brand-logo {
+  display: grid;
+  width: 58px;
+  height: 58px;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 75%);
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 8px 26px rgb(7 34 65 / 18%);
+}
+
+.sikka-login-brand-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.sikka-login-wordmark {
+  font-size: 15px;
+  font-weight: 750;
+  letter-spacing: 0.23em;
+}
+
+.sikka-login-brand-copy {
+  width: min(100%, 600px);
+  margin: 56px 0;
+}
+
+.sikka-login-eyebrow {
+  margin: 0 0 16px;
+  color: #cfe7ff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+}
+
+.sikka-login-brand-heading {
+  max-width: 570px;
+  margin: 0;
+  font-size: clamp(36px, 4.2vw, 58px);
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  line-height: 1.12;
+}
+
+.sikka-login-brand-description {
+  max-width: 460px;
+  margin: 20px 0 0;
+  color: #e5f1fc;
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+.sikka-login-features {
+  display: grid;
+  gap: 15px;
+  margin: 34px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sikka-login-feature {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  color: #f3f8fd;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.sikka-login-feature-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  place-items: center;
+  border: 1px solid rgb(255 255 255 / 19%);
+  border-radius: 11px;
+  background: rgb(255 255 255 / 9%);
+  color: #ffffff;
+}
+
+.sikka-login-brand-footer {
+  margin: 0;
+  color: rgb(255 255 255 / 68%);
+  font-size: 12px;
+}
+
+.sikka-login-form-side {
+  display: flex;
+  min-width: 0;
+  min-height: 100svh;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(28px, 5vw, 72px);
+}
+
+.sikka-login-card {
+  width: min(100%, 448px);
+  padding: clamp(28px, 3.2vw, 42px);
+  border: 1px solid var(--sikka-login-border);
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: 0 18px 48px rgb(16 42 67 / 9%);
+}
+
+.sikka-login-card-header {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+
+.sikka-login-card-logo {
+  display: block;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--sikka-login-border);
+  border-radius: 10px;
+  background: #ffffff;
+  object-fit: contain;
+}
+
+.sikka-login-card-kicker {
+  margin: 0 0 7px;
+  color: var(--sikka-login-blue);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.sikka-login-card-title {
+  margin: 0;
+  color: var(--sikka-login-navy);
+  font-size: clamp(23px, 2.4vw, 29px);
+  font-weight: 680;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+
+.sikka-login-card-description {
+  margin: 9px 0 0;
+  color: var(--sikka-login-secondary-text);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.sikka-login-form {
+  display: grid;
+  gap: 19px;
+  margin-top: 32px;
+}
+
+.sikka-login-field {
+  display: grid;
+  gap: 8px;
+}
+
+.sikka-login-label {
+  display: block;
+  color: var(--sikka-login-main-text);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.sikka-login-input-wrap {
+  position: relative;
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+}
+
+.sikka-login-input-icon {
+  position: absolute;
+  left: 15px;
+  color: var(--sikka-login-secondary-text);
+  pointer-events: none;
+}
+
+.sikka-login-input {
+  display: block;
+  width: 100%;
+  height: 52px;
+  border: 1px solid var(--sikka-login-border);
+  border-radius: 9px;
+  background: #ffffff;
+  padding: 0 14px 0 44px;
+  color: var(--sikka-login-main-text);
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.sikka-login-input::placeholder {
+  color: #98a2b3;
+  opacity: 1;
+}
+
+.sikka-login-input:hover:not(:disabled) {
+  border-color: #b8c5d3;
+}
+
+.sikka-login-input:focus-visible {
+  border-color: var(--sikka-login-blue);
+  box-shadow: 0 0 0 3px rgb(10 110 209 / 17%);
+}
+
+.sikka-login-input:disabled {
+  background: #f5f7fa;
+  color: var(--sikka-login-secondary-text);
+  cursor: wait;
+}
+
+.sikka-login-password-input {
+  padding-right: 52px;
+}
+
+.sikka-login-eye-button {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sikka-login-secondary-text);
+  cursor: pointer;
+}
+
+.sikka-login-eye-button:hover:not(:disabled) {
+  background: var(--sikka-login-light-blue);
+  color: var(--sikka-login-navy);
+}
+
+.sikka-login-eye-button:focus-visible,
+.sikka-login-submit:focus-visible {
+  outline: 3px solid rgb(10 110 209 / 32%);
+  outline-offset: 2px;
+}
+
+.sikka-login-eye-button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.sikka-login-caps-lock {
+  margin: 0;
+  color: #9a6700;
+  font-size: 12px;
+}
+
+.sikka-login-error {
+  margin: 0;
+  border: 1px solid rgb(211 47 47 / 26%);
+  border-radius: 8px;
+  background: #fff5f5;
+  padding: 11px 13px;
+  color: var(--sikka-login-error);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.sikka-login-submit {
+  display: flex;
+  width: 100%;
+  min-height: 52px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin-top: 3px;
+  border: 1px solid var(--sikka-login-blue);
+  border-radius: 9px;
+  background: var(--sikka-login-blue);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.sikka-login-submit:hover:not(:disabled) {
+  border-color: #085caf;
+  background: #085caf;
+  box-shadow: 0 5px 14px rgb(10 110 209 / 20%);
+}
+
+.sikka-login-submit:disabled {
+  cursor: wait;
+  opacity: 0.8;
+}
+
+.sikka-login-spinner {
+  animation: sikka-login-spin 900ms linear infinite;
+}
+
+.sikka-login-card-footer {
+  margin: 25px 0 0;
+  color: var(--sikka-login-secondary-text);
+  font-size: 11px;
+  text-align: center;
+}
+
+@keyframes sikka-login-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 1023px) and (min-width: 768px) {
+  .sikka-login-brand {
+    padding: 32px;
+  }
+
+  .sikka-login-brand-heading {
+    font-size: clamp(32px, 4vw, 42px);
+  }
+
+  .sikka-login-brand-description {
+    font-size: 14px;
+  }
+
+  .sikka-login-form-side {
+    padding: 28px;
+  }
+
+  .sikka-login-card {
+    padding: 30px;
+  }
+}
+
+@media (max-width: 767px) {
+  .sikka-login-page {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .sikka-login-brand {
+    min-height: 0;
+    padding: 24px 24px 25px;
+  }
+
+  .sikka-login-brand-top {
+    gap: 11px;
+  }
+
+  .sikka-login-brand-logo {
+    width: 42px;
+    height: 42px;
+    border-radius: 11px;
+  }
+
+  .sikka-login-wordmark {
+    font-size: 13px;
+  }
+
+  .sikka-login-brand-copy {
+    margin: 22px 0 0;
+  }
+
+  .sikka-login-eyebrow {
+    margin-bottom: 8px;
+    font-size: 10px;
+  }
+
+  .sikka-login-brand-heading {
+    max-width: 500px;
+    font-size: clamp(25px, 7vw, 34px);
+    letter-spacing: -0.035em;
+  }
+
+  .sikka-login-brand-description {
+    margin-top: 9px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .sikka-login-features {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    margin-top: 15px;
+  }
+
+  .sikka-login-feature {
+    gap: 9px;
+    font-size: 11px;
+  }
+
+  .sikka-login-feature-icon {
+    width: 29px;
+    height: 29px;
+    border-radius: 8px;
+  }
+
+  .sikka-login-feature-icon svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .sikka-login-brand-footer {
+    display: block;
+    margin-top: 20px;
+    font-size: 10px;
+  }
+
+  .sikka-login-form-side {
+    min-height: 0;
+    flex: 1;
+    align-items: flex-start;
+    padding: 20px 18px max(24px, env(safe-area-inset-bottom));
+  }
+
+  .sikka-login-card {
+    width: min(100%, 480px);
+    margin: 0 auto;
+    padding: 25px 22px 20px;
+    border-radius: 14px;
+    box-shadow: 0 10px 28px rgb(16 42 67 / 8%);
+  }
+
+  .sikka-login-card-header {
+    grid-template-columns: 38px minmax(0, 1fr);
+    gap: 11px;
+  }
+
+  .sikka-login-card-logo {
+    width: 38px;
+    height: 38px;
+  }
+
+  .sikka-login-card-kicker {
+    font-size: 10px;
+  }
+
+  .sikka-login-card-title {
+    font-size: 22px;
+  }
+
+  .sikka-login-card-description {
+    font-size: 13px;
+  }
+
+  .sikka-login-form {
+    gap: 16px;
+    margin-top: 24px;
+  }
+}
+
+@media (max-width: 360px) {
+  .sikka-login-brand {
+    padding-right: 18px;
+    padding-left: 18px;
+  }
+
+  .sikka-login-form-side {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+
+  .sikka-login-card {
+    padding-right: 17px;
+    padding-left: 17px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sikka-login-input,
+  .sikka-login-eye-button,
+  .sikka-login-submit,
+  .sikka-login-spinner {
+    animation-duration: 0.01ms;
+    transition-duration: 0.01ms;
+    animation-iteration-count: 1;
+  }
+}

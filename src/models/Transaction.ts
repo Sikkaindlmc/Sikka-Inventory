@@ -1,0 +1,47 @@
+import mongoose, { Model, Schema } from "mongoose";
+export type TransactionRecord = {
+  type: "OPENING" | "INWARD" | "OUTWARD"; stackCardId: mongoose.Types.ObjectId; plantCode: string; binNo: string;
+  binPrefix: string; binSequence: number; materialId: mongoose.Types.ObjectId;
+  category: string; qty: number; transitType?: string; truckNo: string; documentNo: string; remarks: string; dateTime: Date;
+  createdBy: { userId: mongoose.Types.ObjectId; fullName: string }; createdAt: Date;
+  isDeleted: boolean; deletedBy?: { id: mongoose.Types.ObjectId; fullName: string }; deletedAt?: Date;
+  deleteReason?: string; editedBy?: { id: mongoose.Types.ObjectId; fullName: string }; editedAt?: Date;
+  editHistory: { editedBy: { id: mongoose.Types.ObjectId; fullName: string }; editedAt: Date; previousValues: Record<string, unknown>; newValues?: Record<string, unknown> }[];
+};
+const auditSchema = new Schema({
+  editedBy: { id: { type: Schema.Types.ObjectId, ref: "User", required: true }, fullName: { type: String, required: true } },
+  editedAt: { type: Date, required: true },
+  previousValues: { type: Schema.Types.Mixed, required: true },
+  newValues: { type: Schema.Types.Mixed }
+}, { _id: false });
+const schema = new Schema<TransactionRecord>({
+  type: { type: String, enum: ["OPENING", "INWARD", "OUTWARD"], required: true },
+  stackCardId: { type: Schema.Types.ObjectId, ref: "StackCard", required: true, index: true },
+  plantCode: { type: String, required: true, uppercase: true },
+  binNo: { type: String, required: true },
+  binPrefix: { type: String, required: true, uppercase: true },
+  binSequence: { type: Number, required: true, min: 0 },
+  materialId: { type: Schema.Types.ObjectId, ref: "Material", required: true },
+  category: { type: String, required: true }, qty: { type: Number, required: true, min: 0 },
+  transitType: { type: String, trim: true },
+  truckNo: { type: String, default: "" }, documentNo: { type: String, default: "" },
+  remarks: { type: String, default: "" },
+  dateTime: { type: Date, required: true },
+  createdBy: { userId: { type: Schema.Types.ObjectId, ref: "User", required: true }, fullName: { type: String, required: true } },
+  createdAt: { type: Date, default: Date.now },
+  isDeleted: { type: Boolean, default: false, index: true },
+  deletedBy: { id: { type: Schema.Types.ObjectId, ref: "User" }, fullName: { type: String } },
+  deletedAt: { type: Date }, deleteReason: { type: String, default: "" },
+  editedBy: { id: { type: Schema.Types.ObjectId, ref: "User" }, fullName: { type: String } },
+  editedAt: { type: Date }, editHistory: { type: [auditSchema], default: [] }
+}, { timestamps: false, collection: "transactions" });
+schema.index({ plantCode: 1, binPrefix: 1, binSequence: 1, stackCardId: 1, dateTime: 1, _id: 1 });
+schema.index({ plantCode: 1, dateTime: 1 });
+schema.index({ plantCode: 1 });
+schema.index({ binNo: 1 });
+schema.index({ materialId: 1 });
+schema.index({ dateTime: 1 });
+export const Transaction: Model<TransactionRecord> = (mongoose.models.Transaction as Model<TransactionRecord> | undefined) || mongoose.model<TransactionRecord>("Transaction", schema);
+const lockSchema = new Schema({ _id: { type: String }, version: { type: Number, default: 0 } }, { versionKey: false, collection: "stock_locks" });
+type StockLockRecord = { _id: string; version: number };
+export const StockLock: Model<StockLockRecord> = (mongoose.models.StockLock as Model<StockLockRecord> | undefined) || mongoose.model<StockLockRecord>("StockLock", lockSchema);

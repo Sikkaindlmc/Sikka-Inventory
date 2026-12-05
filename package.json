@@ -1,0 +1,44 @@
+{
+  "name": "sikka-inventory-management",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -p 3100",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "db:init": "tsx scripts/init-db.ts",
+    "materials:migrate-pack-weight": "tsx scripts/migrate-material-pack-weight.ts",
+    "stack-cards:migrate-category-ids": "tsx scripts/migrate-stack-card-category-ids.ts",
+    "seed:admin": "tsx scripts/seed-admin.ts",
+    "test": "tsx --test tests/stockFlows.test.ts tests/apiClient.test.ts tests/modelIndexes.test.ts"
+  },
+  "dependencies": {
+    "@fontsource/noto-sans-devanagari": "^5.3.0",
+    "@react-pdf/renderer": "^4.9.2",
+    "bcryptjs": "^2.4.3",
+    "jose": "^5.9.6",
+    "lucide-react": "^0.468.0",
+    "mongodb": "^7.9.1",
+    "mongoose": "^8.9.5",
+    "next": "^14.2.21",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "sharp": "^0.35.6",
+    "sonner": "^1.7.1",
+    "swr": "^2.3.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/node": "^22.10.5",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "autoprefixer": "^10.4.20",
+    "dotenv": "^16.4.7",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

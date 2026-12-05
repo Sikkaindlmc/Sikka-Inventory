@@ -1,0 +1,222 @@
+"use client";
+import useSWR from "swr";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { LockKeyhole } from "lucide-react";
+import { toast } from "sonner";
+import { api, fetcher, fmt } from "@/lib/client";
+import { enumerateBinRanges } from "@/lib/binCode";
+import { useStockOptions } from "@/hooks/useStock";
+import { Material, Plant, StackCard, StockOptions, TransitTypeRecord, User } from "@/types";
+import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isInternalTransfer } from "@/lib/transitType";
+import Modal from "@/components/common/Modal";
+import Field, { inputClass, selectClass } from "@/components/common/Field";
+import { STACK_CARD_DUPLICATE_MESSAGE } from "@/lib/duplicateValidation";
+import { isMaterialAssignedToPlant } from "@/lib/materialPlants";
+import { useI18n } from "@/i18n";
+
+function nowLocal() {
+  const date = new Date();
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+function cardMaterial(card?: StackCard) {
+  return card && typeof card.materialId === "object" ? card.materialId as Material : undefined;
+}
+function createRequestId() { return crypto.randomUUID().replaceAll("-", "").slice(0, 24); }
+
+export default function TransactionEntry({ type, user, options: suppliedOptions, onClose, onSaved }: { type: "INWARD" | "OUTWARD" | "OPENING"; user: User; options?: StockOptions; onClose: () => void; onSaved: (stackCardId?: string) => void }) {
+  const { t } = useI18n();
+  const { data: loadedOptions } = useStockOptions("inventory");
+  const options = suppliedOptions || loadedOptions;
+  const [values, setValues] = useState({
+    plantCode: user.role !== "admin" && user.accessPlants.length === 1 ? user.accessPlants[0] : "",
+    binNo: "", stackCardId: "", materialId: "", category: "", transitType: "", dateTime: nowLocal(),
+    qty: "", truckNo: "", documentNo: ""
+  });
+  const [busy, setBusy] = useState(false);
+  const [duplicateError, setDuplicateError] = useState("");
+  const submitting = useRef(false);
+  const requestId = useRef("");
+  const set = (key: keyof typeof values, value: string) => {
+    setValues(old => ({
+      ...old, [key]: value,
+      ...(key === "plantCode" ? { binNo: "", stackCardId: "", materialId: "", category: "", transitType: "" } : {}),
+      ...(key === "binNo" || key === "stackCardId" ? { transitType: "" } : {}),
+      ...(key === "binNo" ? { stackCardId: "" } : {}),
+      ...(key === "materialId" ? { category: "" } : {}),
+      ...(key === "transitType" && value && isInternalTransfer(value) ? { truckNo: "", documentNo: "" } : {})
+    }));
+    if (key === "binNo" || key === "materialId" || key === "category") setDuplicateError("");
+  };
+  const plants = options?.plants || [];
+  const ranges = (options?.bins || []).filter(bin => bin.plantCode === values.plantCode && bin.active !== false);
+  const materials = (options?.materials || []).filter(material => isMaterialAssignedToPlant(material, values.plantCode) && material.active !== false);
+  const selectedMaterial = materials.find(material => material._id === values.materialId);
+  const selectedPlant = plants.find(plant => plant.plantCode === values.plantCode);
+  const rangeBins = enumerateBinRanges(ranges);
+  const cardBinsKey = type !== "OPENING" && values.plantCode
+    ? `/api/stack-cards?view=bins&plantCode=${encodeURIComponent(values.plantCode)}`
+    : null;
+  const { data: cardBinData, error: cardBinsError, isLoading: cardBinsLoading } = useSWR<{ bins: string[] }>(
+    cardBinsKey, fetcher, { revalidateOnMount: true, dedupingInterval: 0 }
+  );
+  const cardBins = cardBinData?.bins || [];
+  const cardListKey = type !== "OPENING" && values.plantCode && values.binNo
+    ? `/api/stack-cards?plantCode=${encodeURIComponent(values.plantCode)}&binNo=${encodeURIComponent(values.binNo)}`
+    : null;
+  const { data: cardList, error: cardsError, isLoading: cardsLoading } = useSWR<{ items: StackCard[] }>(
+    cardListKey, fetcher, { revalidateOnMount: true, dedupingInterval: 0 }
+  );
+  const stackCards = cardList?.items || [];
+  const selectedCard = stackCards.find(card => card._id === values.stackCardId);
+  const transactionMaterial = cardMaterial(selectedCard);
+  const selectedCardMaterialId = selectedCard
+    ? String(typeof selectedCard.materialId === "object" ? selectedCard.materialId._id : selectedCard.materialId)
+    : "";
+  const transitTypesKey = type !== "OPENING" && selectedCard
+    ? `/api/transit-types?for=inventory&plantCode=${encodeURIComponent(values.plantCode)}&materialId=${encodeURIComponent(selectedCardMaterialId)}&inventoryType=${type}`
+    : null;
+  const { data: transitTypeData, error: transitTypeError, isLoading: transitTypesLoading } = useSWR<{ items: TransitTypeRecord[] }>(
+    transitTypesKey, fetcher, { revalidateOnMount: true, dedupingInterval: 0 }
+  );
+  const transitTypes = transitTypeData?.items || [];
+  const isoDate = (() => { const time = new Date(values.dateTime); return Number.isNaN(time.getTime()) ? "" : time.toISOString(); })();
+  const stockKey = type !== "OPENING" && selectedCard && isoDate
+    ? `/api/inventory/available-qty?stackCardId=${encodeURIComponent(selectedCard._id)}&dateTime=${encodeURIComponent(isoDate)}`
+    : null;
+  const { data: stockData } = useSWR<{ available: number }>(stockKey, fetcher);
+  const available = stockData?.available || 0;
+  const configuredTransitType = transitTypes.some(option => option.transitType === values.transitType);
+
+  useEffect(() => {
+    if (plants.length === 1 && !values.plantCode) set("plantCode", plants[0].plantCode);
+  }, [plants, values.plantCode]);
+  useEffect(() => {
+    if (stackCards.length === 1 && values.stackCardId !== stackCards[0]._id) set("stackCardId", stackCards[0]._id);
+    else if (values.stackCardId && !stackCards.some(card => card._id === values.stackCardId)) set("stackCardId", "");
+  }, [stackCards, values.stackCardId]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting.current) return;
+    if (type !== "OPENING") {
+      if (!configuredTransitType) { toast.error(t("Select a Transit Type configured for this plant, material and inventory type.")); return; }
+      const quantity = Number(values.qty);
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        toast.error(t(type === "INWARD" ? INVALID_INWARD_QUANTITY : INVALID_OUTWARD_QUANTITY));
+        return;
+      }
+    }
+    submitting.current = true;
+    setBusy(true);
+    setDuplicateError("");
+    try {
+      if (type === "OPENING") {
+        const checkUrl = `/api/stack-cards?checkDuplicate=true&plantCode=${encodeURIComponent(values.plantCode)}&binNo=${encodeURIComponent(values.binNo)}&materialId=${encodeURIComponent(values.materialId)}&category=${encodeURIComponent(values.category)}`;
+        const check = await api(checkUrl, "GET");
+        if (check.exists) { setDuplicateError(STACK_CARD_DUPLICATE_MESSAGE); return; }
+        const result = await api("/api/inventory/stack-card", "POST", {
+          plantCode: values.plantCode, binNo: values.binNo, materialId: values.materialId,
+          category: values.category, openingQty: Number(values.qty),
+          openingDateTime: new Date(values.dateTime).toISOString()
+        });
+        const stackCardId = typeof result.item === "object" && result.item !== null && "_id" in result.item
+          ? String(result.item._id) : undefined;
+        toast.success(t("Stack card created."));
+        onSaved(stackCardId);
+      } else {
+        if (!selectedCard) throw new Error(stackCards.length ? t("Select a Stack Card.") : t("Create a Stack Card first."));
+        if (!requestId.current) requestId.current = createRequestId();
+        await api(type === "INWARD" ? "/api/inventory/inward" : "/api/inventory/outward", "POST", {
+          plantCode: values.plantCode, binNo: selectedCard.binNo, materialId: selectedCardMaterialId,
+          stackCardId: selectedCard._id, qty: Number(values.qty), requestId: requestId.current,
+          transitType: values.transitType,
+          truckNo: values.truckNo, documentNo: values.documentNo,
+          dateTime: new Date(values.dateTime).toISOString()
+        });
+        toast.success(t("{type} transaction recorded.", { type: t(type) }));
+        onSaved();
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : t("Could not save transaction.");
+      if (message === STACK_CARD_DUPLICATE_MESSAGE) setDuplicateError(message);
+      else toast.error(message);
+    } finally { submitting.current = false; setBusy(false); }
+  }
+
+  const title = t(type === "OPENING" ? "ADD STACK CARD" : type);
+  const selectedQtyType = type === "OPENING" ? selectedMaterial?.qtyType : transactionMaterial?.qtyType;
+  const movementQuantity = Number(values.qty);
+  const hasInvalidMovementQuantity = type !== "OPENING" && Boolean(values.qty) && (!Number.isFinite(movementQuantity) || movementQuantity <= 0);
+  const canSave = Boolean(values.plantCode && values.binNo) &&
+    (type === "OPENING" ? Boolean(values.materialId && values.category) : Boolean(selectedCard && !cardsLoading)) &&
+    (type === "OPENING" || (configuredTransitType && Number.isFinite(movementQuantity) && movementQuantity > 0)) &&
+    !busy && !(type === "OUTWARD" && Number(values.qty) > available);
+  const footer = <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+    <button type="button" onClick={onClose} className="min-h-11 rounded-xl border border-line px-5 text-sm font-semibold">{t("Cancel")}</button>
+    <button form="transaction-form" disabled={!canSave} className="min-h-11 rounded-xl bg-forest px-6 text-sm font-semibold text-white disabled:opacity-50">
+      {busy ? t("Saving…") : type === "OPENING" ? t("Save Stack Card") : t("Save {type}", { type: t(type) })}
+    </button>
+  </div>;
+  return <Modal title={title} subtitle={type === "OPENING" ? t("Create a Stack Card with its opening balance.") : t("Record a {type} movement. Entered by {name}.", { type: t(type), name: user.fullName })} onClose={onClose} footer={footer}>
+    <form id="transaction-form" onSubmit={submit} className="space-y-4">
+      <Field label="Plant" required><select required value={values.plantCode} onChange={e => set("plantCode", e.target.value)} className={selectClass}><option value="">{t("Select plant")}</option>{plants.map(plant => <option key={plant._id} value={plant.plantCode}>{plant.plantCode} · {plant.companyName}</option>)}</select></Field>
+      {type === "OPENING" && values.plantCode && <div className="grid gap-3 rounded-xl bg-canvas p-3 sm:grid-cols-2"><Info label="Company" value={selectedPlant?.companyName || "—"}/><Info label="Address" value={selectedPlant?.plantAddress || "—"}/></div>}
+      {type === "OPENING" ? <Field label="BIN Number" required>
+        {rangeBins ? <select required value={values.binNo} onChange={e => set("binNo", e.target.value)} className={selectClass}><option value="">{t("Select BIN")}</option>{rangeBins.map(bin => <option key={bin} value={bin}>{bin}</option>)}</select>
+          : <input required type="text" inputMode="text" autoCapitalize="characters" maxLength={24} pattern="[A-Za-z]*[0-9]+" value={values.binNo} onChange={e => set("binNo", e.target.value)} className={inputClass} placeholder={t("e.g. A01")}/>}
+        {!rangeBins && ranges.length > 0 && <p className="mt-1 text-[10px] text-slate-400">{t("Large registered ranges use text entry; the server validates the BIN.")}</p>}
+      </Field> : <Field label="BIN Number" required>
+        <select required disabled={!values.plantCode || cardBinsLoading || Boolean(cardBinsError) || !cardBins.length} value={values.binNo} onChange={e => set("binNo", e.target.value)} className={selectClass}>
+          <option value="">{!values.plantCode ? t("Select plant first") : cardBinsLoading ? t("Loading BINs…") : cardBinsError ? t("Unable to load BINs") : !cardBins.length ? t("No Stack Card found. Add a Stack Card first") : t("Select BIN")}</option>
+          {cardBins.map(bin => <option key={bin} value={bin}>{bin}</option>)}
+        </select>
+        {cardBinsError && <p role="alert" className="mt-1 text-xs text-red-600">{cardBinsError.message}</p>}
+        {!cardBinsLoading && !cardBinsError && values.plantCode && !cardBins.length && <p role="status" className="mt-1 text-xs text-amber-700">{t("No Stack Card found. Add a Stack Card first")}</p>}
+      </Field>}
+
+      {type === "OPENING" ? <>
+        <Field label="Material" required><select required value={values.materialId} onChange={e => set("materialId", e.target.value)} className={selectClass}><option value="">{t("Select material")}</option>{materials.map(material => <option key={material._id} value={material._id}>{material.materialCode} · {material.materialName}</option>)}</select></Field>
+        {selectedMaterial && <div className="grid gap-3 rounded-xl bg-canvas p-3 sm:grid-cols-3"><Info label="Material code" value={selectedMaterial.materialCode}/><Info label="Qty type" value={selectedMaterial.qtyType}/><Info label="Pack weight" value={`${selectedMaterial.packWeight || 0} kg`}/></div>}
+        <Field label="Category" required><select required value={values.category} onChange={e => set("category", e.target.value)} className={selectClass}><option value="">{t("Select category")}</option>{(selectedMaterial?.category || []).map(category => <option key={category}>{category}</option>)}</select></Field>
+        {duplicateError && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{duplicateError}</p>}
+      </> : <>
+        {values.binNo && <Field label="Material (Category)" required>
+          <select required value={values.stackCardId} disabled={cardsLoading || Boolean(cardsError) || !stackCards.length} onChange={e => set("stackCardId", e.target.value)} className={selectClass}>
+            <option value="">{cardsLoading ? t("Loading Stack Cards…") : cardsError ? t("Unable to load materials") : t("Select material")}</option>
+            {stackCards.map(card => {
+              const material = cardMaterial(card);
+              return <option key={card._id} value={card._id}>{material?.materialCode || ""} · {material?.materialName || t("Material")} ({card.category})</option>;
+            })}
+          </select>
+          {cardsError && <p role="alert" className="mt-1 text-xs text-red-600">{cardsError.message}</p>}
+          {!cardsLoading && !stackCards.length && <p role="status" className="mt-1 text-xs text-amber-700">{t("Create a Stack Card first")}</p>}
+        </Field>}
+        {selectedCard && <div className="grid gap-3 rounded-xl bg-canvas p-3 sm:grid-cols-3">
+          <Info label="Material" value={`${transactionMaterial?.materialCode || ""} · ${transactionMaterial?.materialName || "—"}`}/>
+          <Info label="Qty type" value={transactionMaterial?.qtyType || selectedCard.qtyType}/>
+          <div><p className="text-[10px] font-semibold uppercase text-slate-400">{t("Category")}</p><p className="mt-1 flex items-center gap-1.5 text-xs font-medium"><LockKeyhole size={13} aria-hidden="true"/>{selectedCard.category}</p></div>
+        </div>}
+        <Field label="Available Qty"><div aria-readonly="true" className="flex h-11 items-center rounded-xl border border-line bg-slate-50 px-3 text-sm font-semibold">{stockKey ? `${fmt(available)} ${selectedQtyType || ""}` : "Select a Stack Card"}</div></Field>
+      </>}
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Date and time" required><input required type="datetime-local" value={values.dateTime} onChange={e => set("dateTime", e.target.value)} className={inputClass}/></Field>
+        {type !== "OPENING" &&         <Field label="Transit Type" required><select required disabled={!values.plantCode || !selectedCard || transitTypesLoading || Boolean(transitTypeError) || !transitTypes.length} value={values.transitType} onChange={e => set("transitType", e.target.value)} className={selectClass}>        <option value="">{!values.plantCode || !selectedCard ? t("Select material first") : transitTypesLoading ? t("Loading Transit Types…") : transitTypeError ? t("Could not load Transit Types") : !transitTypes.length ? t("No Transit Type found. Add it in Data Master") : t("Select transit type")}</option>{transitTypes.map(option => <option key={option._id} value={option.transitType}>{option.transitType}</option>)}</select>
+          {transitTypeError && <p role="alert" className="mt-1 text-xs text-red-600">{transitTypeError.message}</p>}
+          {!transitTypesLoading && !transitTypeError && selectedCard && !transitTypes.length && <p role="status" className="mt-1 text-xs text-amber-700">{t("No Transit Type found. Add it in Data Master")}</p>}
+        </Field>}
+        <Field label={type === "OPENING" ? "Opening Stock Qty" : `${type === "INWARD" ? "Inward" : "Outward"} Qty`} required>
+          <input required type="number" min="0.001" step="any" value={values.qty} onChange={e => { e.currentTarget.setCustomValidity(""); set("qty", e.target.value); }} onInvalid={e => e.currentTarget.setCustomValidity(t(type === "INWARD" ? INVALID_INWARD_QUANTITY : type === "OUTWARD" ? INVALID_OUTWARD_QUANTITY : "Enter an opening quantity greater than zero."))} className={inputClass}/>
+        </Field>
+        {type !== "OPENING" && <Field label="Truck No."><input disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))} value={values.truckNo} onChange={e => set("truckNo", e.target.value)} className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-400`}/></Field>}
+        {type !== "OPENING" && <Field label="Document No."><input disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))} value={values.documentNo} onChange={e => set("documentNo", e.target.value)} className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-400`}/></Field>}
+      </div>
+      {hasInvalidMovementQuantity
+        ? <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">{t(type === "INWARD" ? INVALID_INWARD_QUANTITY : INVALID_OUTWARD_QUANTITY)}</p>
+        : type === "OUTWARD" && movementQuantity > available && values.qty && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">{t(INVALID_OUTWARD_QUANTITY)}</p>}
+      {!materials.length && values.plantCode && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{t("No active materials are set up for this plant.")}</p>}
+      {type === "OPENING" && !ranges.length && values.plantCode && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{t("No BIN ranges are set up for this plant.")}</p>}
+    </form>
+  </Modal>;
+}
+function Info({ label, value }: { label: string; value: string }) { const { t } = useI18n(); return <div><p className="text-[10px] font-semibold uppercase text-slate-400">{t(label)}</p><p className="mt-1 text-xs font-medium">{value}</p></div>; }

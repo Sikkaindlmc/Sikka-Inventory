@@ -1,0 +1,356 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { calculateRunningBalance, categoryTotals, checkOutwardTimeline, negativeBalanceDate } from "../src/lib/stockCalc";
+import { convertQuantity, weightMT } from "../src/lib/weightCalc";
+import { parsePackWeightKg } from "../src/lib/packWeight";
+import { isMaterialAssignedToPlant, materialPlantCodes } from "../src/lib/materialPlants";
+import { enumerateBinRanges, parseBinCode, parseBinRange } from "../src/lib/binCode";
+import { hasAnyCategoryMasterPermission, hasCategoryMasterPermission, hasPageAccess, hasPlantAccess } from "../src/lib/permissions";
+import { buildPlantCategoryBalances } from "../src/lib/dashboardCategories";
+import { buildStackCardCategoryBalances, categoryNameVariants, categoryNamesMatch, findCategoryMasterMatch } from "../src/lib/stackCardCategoryStock";
+import { groupTransitTypeRecords, transitTypeGroupMatchesSearch } from "../src/lib/transitTypeGroups";
+import { partitionTransitTypeBatch } from "../src/lib/transitTypeBatch";
+import {
+  associatedTransactionFilter, assertTransactionDeleteAccess, assertTransactionDeleteAdmin, assertTransactionEditAccess, countRelatedMovements,
+  transactionDeleteConfirmationSchema, transactionLockKey
+} from "../src/lib/transactionDeletion";
+import { splitStackCardRows } from "../src/lib/stackCardLayout";
+import { normalizePlantCode, plantCodeMatchPattern, stackCardDuplicateFields } from "../src/lib/duplicateValidation";
+import type { SessionUser } from "../src/lib/auth";
+import { movementSchema, stackCardMatchesMovementSelection } from "../src/lib/validation";
+import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, normalizeTransitType, TRANSIT_TYPES } from "../src/lib/transitType";
+import { isProfilePhotoMimeType, isProfilePhotoSizeAllowed, MAX_PROFILE_PHOTO_BYTES } from "../src/lib/profileImage";
+
+test("opening, inward and outward produce a reproducible running stack balance", () => {
+  const rows = calculateRunningBalance([
+    { _id: "3", type: "OUTWARD", qty: 30, dateTime: "2026-04-03T10:00:00Z" },
+    { _id: "1", type: "OPENING", qty: 100, dateTime: "2026-04-01T10:00:00Z" },
+    { _id: "2", type: "INWARD", qty: 25, dateTime: "2026-04-02T10:00:00Z" }
+  ]);
+  assert.deepEqual(rows.map(row => row.balance), [100, 125, 95]);
+});
+
+test("profile photo validation accepts only supported image MIME types up to one megabyte", () => {
+  assert.equal(isProfilePhotoSizeAllowed(MAX_PROFILE_PHOTO_BYTES), true);
+  assert.equal(isProfilePhotoSizeAllowed(MAX_PROFILE_PHOTO_BYTES + 1), false);
+  assert.equal(isProfilePhotoSizeAllowed(0), false);
+  assert.equal(isProfilePhotoMimeType("image/jpeg"), true);
+  assert.equal(isProfilePhotoMimeType("image/png"), true);
+  assert.equal(isProfilePhotoMimeType("image/webp"), true);
+  assert.equal(isProfilePhotoMimeType("image/gif"), false);
+});
+
+test("stack card closing values follow the opening, outward, inward, outward timeline", () => {
+  const rows = calculateRunningBalance([
+    { _id: "1", type: "OPENING", qty: 354, dateTime: "2026-04-01T10:00:00Z" },
+    { _id: "2", type: "OUTWARD", qty: 60, dateTime: "2026-04-02T10:00:00Z" },
+    { _id: "3", type: "INWARD", qty: 620, dateTime: "2026-04-03T10:00:00Z" },
+    { _id: "4", type: "OUTWARD", qty: 100, dateTime: "2026-04-04T10:00:00Z" }
+  ]);
+  assert.deepEqual(rows.map(row => row.balance), [354, 294, 914, 814]);
+});
+
+test("deleted transactions stay visible but do not alter running balances", () => {
+  const rows = calculateRunningBalance([
+    { _id: "1", type: "OPENING", qty: 100, dateTime: "2026-04-01T10:00:00Z" },
+    { _id: "2", type: "INWARD", qty: 50, dateTime: "2026-04-02T10:00:00Z", isDeleted: true },
+    { _id: "3", type: "OUTWARD", qty: 80, dateTime: "2026-04-03T10:00:00Z" }
+  ]);
+  assert.deepEqual(rows.map(row => row.balance), [100, 100, 20]);
+  assert.equal(negativeBalanceDate(rows), null);
+});
+
+test("stack card PDF pagination keeps 16 ruled rows per landscape page", () => {
+  const pages = splitStackCardRows(Array.from({ length: 26 }, (_, index) => index));
+  assert.deepEqual(pages.map(page => page.length), [16, 10]);
+});
+
+test("inward and outward movement validation accepts configured transit names and positive quantities", () => {
+  const base = {
+    plantCode: "PLANT-01", binNo: "B01", materialId: "0123456789abcdef01234567",
+    stackCardId: "0123456789abcdef01234567", requestId: "abcdef0123456789abcdef01",
+    transitType: "STO", dateTime: "2026-04-01T10:00:00.000Z"
+  };
+  assert.deepEqual(TRANSIT_TYPES, ["STO", "Customer Rejection", "BIN to BIN Move", "Raw to FG Move"]);
+  for (const qty of [0, -1, "not-a-number", ""]) {
+    const inward = movementSchema.safeParse({ ...base, type: "INWARD", qty });
+    const outward = movementSchema.safeParse({ ...base, type: "OUTWARD", qty });
+    assert.equal(inward.success, false);
+    assert.equal(outward.success, false);
+    if (!inward.success) assert.equal(inward.error.issues[0].message, INVALID_INWARD_QUANTITY);
+    if (!outward.success) assert.equal(outward.error.issues[0].message, INVALID_OUTWARD_QUANTITY);
+  }
+  const transfer = movementSchema.parse({
+    ...base, type: "INWARD", qty: 4, transitType: "BIN to BIN Move", truckNo: "TRUCK-1", documentNo: "DOC-1"
+  });
+  assert.equal(transfer.truckNo, "");
+  assert.equal(transfer.documentNo, "");
+  assert.equal(movementSchema.safeParse({ ...base, type: "INWARD", qty: 1, transitType: "Plant to Warehouse" }).success, true);
+  assert.equal(movementSchema.safeParse({ ...base, type: "INWARD", qty: 1, transitType: "" }).success, false);
+  assert.equal(movementSchema.safeParse({ ...base, type: "INWARD", qty: 1, transitType: "Other", remarks: "old note" }).success, false);
+  const { binNo: _binNo, ...missingBin } = { ...base, type: "INWARD", qty: 1 };
+  const { materialId: _materialId, ...missingMaterial } = { ...base, type: "INWARD", qty: 1 };
+  assert.equal(movementSchema.safeParse(missingBin).success, false);
+  assert.equal(movementSchema.safeParse(missingMaterial).success, false);
+});
+
+test("movement selection must match the Stack Card plant, BIN, and material", () => {
+  const card = { plantCode: "ID20", binNo: "B01", materialId: "0123456789abcdef01234567" };
+  assert.equal(stackCardMatchesMovementSelection(card, {
+    plantCode: "ID20", binNo: "b01", materialId: "0123456789abcdef01234567"
+  }), true);
+  assert.equal(stackCardMatchesMovementSelection(card, {
+    plantCode: "ID23", binNo: "B01", materialId: "0123456789abcdef01234567"
+  }), false);
+  assert.equal(stackCardMatchesMovementSelection(card, {
+    plantCode: "ID20", binNo: "B02", materialId: "0123456789abcdef01234567"
+  }), false);
+  assert.equal(stackCardMatchesMovementSelection(card, {
+    plantCode: "ID20", binNo: "B01", materialId: "abcdef0123456789abcdef01"
+  }), false);
+});
+
+test("opening deletion groups linked and legacy transactions and counts only other movements", () => {
+  const opening = {
+    _id: "opening-1", plantCode: "ID20", binNo: "B04", materialId: "material-1", category: "Good"
+  };
+  assert.deepEqual(associatedTransactionFilter(opening), {
+    plantCode: "ID20", binNo: "B04", materialId: "material-1", category: "Good",
+    stackCardId: { $in: [null] }
+  });
+  assert.deepEqual(associatedTransactionFilter(opening, "card-1"), {
+    $or: [
+      { stackCardId: "card-1" },
+      {
+        plantCode: "ID20", binNo: "B04", materialId: "material-1", category: "Good",
+        stackCardId: { $in: [null] }
+      }
+    ]
+  });
+  assert.equal(transactionLockKey(opening), 'legacy:["ID20","B04","material-1","Good"]');
+  assert.equal(countRelatedMovements([
+    { _id: "opening-1", type: "OPENING" },
+    { _id: "inward-1", type: "INWARD" },
+    { _id: "outward-1", type: "OUTWARD" }
+  ], "opening-1"), 2);
+});
+
+test("transaction delete confirmation trims input and rejects incorrect text clearly", () => {
+  assert.equal(transactionDeleteConfirmationSchema.parse({ confirmation: " Delete " }).confirmation, "Delete");
+  const invalid = transactionDeleteConfirmationSchema.safeParse({ confirmation: "Wrong" });
+  assert.equal(invalid.success, false);
+  if (!invalid.success) assert.equal(invalid.error.issues[0].message, "Confirmation text must be Delete.");
+});
+
+test("only Admin can permanently delete a transaction", () => {
+  assert.doesNotThrow(() => assertTransactionDeleteAdmin("admin"));
+  assert.throws(() => assertTransactionDeleteAdmin("sub-user"), { message: "FORBIDDEN" });
+});
+
+test("Entry Update access is limited to the creator for movement entries", () => {
+  const ownedMovement = { type: "INWARD", createdBy: { userId: "user-1" } };
+  const otherMovement = { type: "OUTWARD", createdBy: { userId: "user-2" } };
+  const opening = { type: "OPENING", createdBy: { userId: "user-1" } };
+  assert.doesNotThrow(() => assertTransactionEditAccess("sub-user", "user-1", ownedMovement));
+  assert.doesNotThrow(() => assertTransactionDeleteAccess("sub-user", "user-1", ownedMovement));
+  assert.throws(() => assertTransactionEditAccess("sub-user", "user-1", otherMovement), { message: "FORBIDDEN" });
+  assert.throws(() => assertTransactionDeleteAccess("sub-user", "user-1", otherMovement), { message: "FORBIDDEN" });
+  assert.throws(() => assertTransactionEditAccess("sub-user", "user-1", opening), { message: "FORBIDDEN" });
+  assert.throws(() => assertTransactionDeleteAccess("sub-user", "user-1", opening), { message: "FORBIDDEN" });
+  assert.doesNotThrow(() => assertTransactionEditAccess("admin", "admin-1", otherMovement));
+  assert.doesNotThrow(() => assertTransactionDeleteAccess("admin", "admin-1", opening));
+});
+
+test("Transit Type duplicate names normalize whitespace and case", () => {
+  assert.equal(normalizeTransitType(" Warehouse   to Plant "), normalizeTransitType("warehouse to plant"));
+});
+
+test("Transit Type records group by plant, material and inventory type in creation order", () => {
+  const groups = groupTransitTypeRecords([
+    { _id: "1", plantCode: "ID20", materialId: "material-1", inventoryType: "INWARD" as const, transitType: "BIN to BIN Move" },
+    { _id: "2", plantCode: "ID20", materialId: "material-1", inventoryType: "INWARD" as const, transitType: "STO Invoice" },
+    { _id: "3", plantCode: "ID20", materialId: "material-1", inventoryType: "OUTWARD" as const, transitType: "BIN to BIN Move" },
+    { _id: "4", plantCode: "ID20", materialId: "material-1", inventoryType: "OUTWARD" as const, transitType: "Dispatch" },
+    { _id: "5", plantCode: "ID23", materialId: "material-1", inventoryType: "INWARD" as const, transitType: "BIN to BIN Move" }
+  ]);
+  assert.deepEqual(groups.map(group => group.records.map(record => record.transitType)), [
+    ["BIN to BIN Move", "STO Invoice"],
+    ["BIN to BIN Move", "Dispatch"],
+    ["BIN to BIN Move"]
+  ]);
+  const dispatchGroups = groups.filter(group => transitTypeGroupMatchesSearch(group.records, "Dispatch"));
+  assert.deepEqual(dispatchGroups.map(group => group.records.map(record => record.transitType)), [
+    ["BIN to BIN Move", "Dispatch"]
+  ]);
+});
+
+test("Transit Type batches add material/type combinations and skip existing case-insensitive matches", () => {
+  const materials = [
+    { id: "material-1", materialCode: "MAT-1", materialName: "Material One" },
+    { id: "material-2", materialCode: "MAT-2", materialName: "Material Two" }
+  ];
+  const transitTypes = [
+    { transitType: "Customer Return", normalizedTransitType: normalizeTransitType("Customer Return") },
+    { transitType: "Warehouse Move", normalizedTransitType: normalizeTransitType("Warehouse Move") }
+  ];
+  const result = partitionTransitTypeBatch(materials, transitTypes, [
+    { materialId: "material-1", transitType: " customer   return " },
+    { materialId: "material-2", transitType: "Other" }
+  ]);
+  assert.deepEqual(result.added.map(item => [item.materialCode, item.transitType]), [
+    ["MAT-1", "Warehouse Move"],
+    ["MAT-2", "Customer Return"],
+    ["MAT-2", "Warehouse Move"]
+  ]);
+  assert.deepEqual(result.skipped.map(item => [item.materialCode, item.transitType]), [
+    ["MAT-1", "Customer Return"]
+  ]);
+});
+
+test("an outward quantity equal to balance is allowed and a larger quantity is rejected", () => {
+  assert.equal(checkOutwardTimeline(400, [{ _id: "all", type: "OUTWARD", qty: 400, dateTime: "2026-04-02T10:00:00Z" }], "all"), 0);
+  assert.throws(
+    () => checkOutwardTimeline(400, [{ _id: "over", type: "OUTWARD", qty: 401, dateTime: "2026-04-02T10:00:00Z" }], "over"),
+    /Outward quantity exceeds available stock/
+  );
+});
+
+test("duplicate keys normalize spaces and case and require all three values to match", () => {
+  const original = stackCardDuplicateFields(" BIN-001 ", "MAT-100", " Raw Material ");
+  assert.deepEqual(original, stackCardDuplicateFields("bin-001", " mat-100 ", "raw material"));
+  assert.notDeepEqual(original, stackCardDuplicateFields("BIN-001", "MAT-200", "Raw Material"));
+  assert.notDeepEqual(original, stackCardDuplicateFields("BIN-001", "MAT-100", "Finished Goods"));
+  assert.notDeepEqual(original, stackCardDuplicateFields("BIN-002", "MAT-100", "Raw Material"));
+  assert.equal(normalizePlantCode(" plant-01 "), "PLANT-01");
+  assert.equal(plantCodeMatchPattern(" Plant-01 ").test("plant-01 "), true);
+});
+
+test("rejects an outward movement that overdraws stock", () => {
+  const candidate = { _id: "new", type: "OUTWARD" as const, qty: 21, dateTime: "2026-04-02T10:00:00Z" };
+  assert.throws(() => checkOutwardTimeline(20, [candidate], "new"), /Outward quantity exceeds available stock/);
+});
+
+test("rejects a back-dated outward that would make a later movement negative", () => {
+  const timeline = [
+    { _id: "new", type: "OUTWARD" as const, qty: 20, dateTime: "2026-04-02T10:00:00Z" },
+    { _id: "later", type: "OUTWARD" as const, qty: 85, dateTime: "2026-04-03T10:00:00Z" }
+  ];
+  assert.throws(() => checkOutwardTimeline(100, timeline, "new"), /later stock balance negative/);
+});
+
+test("dashboard category totals include configured non-default categories", () => {
+  assert.deepEqual(categoryTotals({ Good: 12, Damage: 3, Rejection: 1, Scrap: 4 }), { good: 12, damage: 3, rejection: 1, total: 16 });
+});
+
+test("calculates MT weight from material pack weight", () => {
+  assert.equal(weightMT(45, "Bag", 50), 2.25);
+  assert.equal(weightMT(95, "Box", 25), 2.375);
+  assert.equal(weightMT(95, "MT", 25), 95);
+});
+
+test("extracts pack weight in KG from material names for the migration", () => {
+  assert.equal(parsePackWeightKg("SODAKARB BAG 50 KG"), 50);
+  assert.equal(parsePackWeightKg("SODA ASH LIGHT-1000KG JUMBO BAG"), 1000);
+  assert.equal(parsePackWeightKg("Unspecified material"), null);
+});
+
+test("material plant assignments support legacy single-plant and shared multi-plant records", () => {
+  assert.deepEqual(materialPlantCodes({ plantCode: "id20" }), ["ID20"]);
+  const shared = { plantCode: "ID20", plantCodes: ["ID20", "ID23"] };
+  assert.deepEqual(materialPlantCodes(shared), ["ID20", "ID23"]);
+  assert.equal(isMaterialAssignedToPlant(shared, "id23"), true);
+  assert.equal(isMaterialAssignedToPlant(shared, "ID24"), false);
+});
+
+test("converts material quantities without changing their physical weight", () => {
+  assert.equal(convertQuantity(40, { qtyType: "Bag", packWeight: 25 }, { qtyType: "MT", packWeight: 20 }), 1);
+  assert.equal(convertQuantity(1, { qtyType: "MT", packWeight: 25 }, { qtyType: "Box", packWeight: 20 }), 50);
+  assert.throws(() => convertQuantity(4, { qtyType: "Bag", packWeight: 0 }, { qtyType: "MT", packWeight: 0 }), /source pack weight/);
+});
+
+test("parses and enumerates same-prefix alphanumeric BIN ranges", () => {
+  assert.deepEqual(parseBinCode("a01"), {
+    value: "A01", prefix: "A", sequence: 1, suffixWidth: 2
+  });
+  assert.deepEqual(enumerateBinRanges([{ from: "a01", to: "A03" }]), ["A01", "A02", "A03"]);
+  assert.throws(() => parseBinRange("A01", "B03"), /same letter prefix/);
+  assert.throws(() => parseBinRange("A03", "A01"), /less than or equal/);
+});
+
+test("sub-user permissions are scoped to assigned pages and plants", () => {
+  const user: SessionUser = { id: "u1", fullName: "Supervisor", username: "shift1", role: "sub-user", accessPages: ["inventory"], accessPlants: ["P1"] };
+  assert.equal(hasPageAccess(user, "inventory"), true);
+  assert.equal(hasPageAccess(user, "reports"), false);
+  assert.equal(hasPlantAccess(user, "P1"), true);
+  assert.equal(hasPlantAccess(user, "P2"), false);
+});
+
+test("Category Master actions are independently permission checked", () => {
+  const viewer: SessionUser = {
+    id: "u2", fullName: "Category Viewer", username: "viewer", role: "sub-user",
+    accessPages: [], accessPlants: ["P1"], categoryPermissions: ["view"]
+  };
+  const admin: SessionUser = {
+    id: "a1", fullName: "Administrator", username: "admin", role: "admin",
+    accessPages: [], accessPlants: []
+  };
+  assert.equal(hasAnyCategoryMasterPermission(viewer), true);
+  assert.equal(hasCategoryMasterPermission(viewer, "view"), true);
+  assert.equal(hasCategoryMasterPermission(viewer, "add"), false);
+  assert.equal(hasCategoryMasterPermission(viewer, "edit"), false);
+  assert.equal(hasCategoryMasterPermission(viewer, "delete"), false);
+  assert.equal(hasAnyCategoryMasterPermission(admin), true);
+  assert.equal(hasCategoryMasterPermission(admin, "delete"), true);
+});
+
+test("dashboard categories show non-zero linked balances without inventing uncategorised stock", () => {
+  const rows = buildPlantCategoryBalances(
+    ["Good Stock", "Damage Stock", "Uncategorised"],
+    new Map([["good stock", 100], ["damage stock", 0], ["uncategorised", 0]]),
+    new Map([["good", new Set(["Bag"])], ["damage", new Set(["Bag"])]]),
+    new Set(["Bag"])
+  );
+  assert.deepEqual(rows, [
+    { categoryName: "Good Stock", quantity: 100, unit: "Bag" }
+  ]);
+  assert.equal(rows.reduce((sum, row) => sum + row.quantity, 0), 100);
+  assert.deepEqual(buildPlantCategoryBalances(["Uncategorised"], new Map([["uncategorised", 12]]), new Map(), new Set(["Bag"])), [
+    { categoryName: "Uncategorised", quantity: 12, unit: "Bag" }
+  ]);
+});
+
+test("Stack Card category text resolves to its stable plant category ID, including the Good/Good Stock legacy alias", () => {
+  const categories = [
+    { _id: "good-id", plantId: "plant-1", plantCode: "ID20", categoryName: "Good Stock", historicalNames: [] },
+    { _id: "damage-id", plantId: "plant-1", plantCode: "ID20", categoryName: "Damage Stock", historicalNames: [] }
+  ];
+  assert.equal(findCategoryMasterMatch("  gOoD  ", categories).category?._id, "good-id");
+  assert.equal(categoryNamesMatch("Good", "Good Stock"), true);
+  assert.deepEqual(categoryNameVariants("Good Stock"), ["Good Stock", "good"]);
+  const balances = buildStackCardCategoryBalances([
+    { _id: "card-1", plantCode: "ID20", binNo: "B01", materialId: "material-1", category: "Good", categoryId: "good-id" },
+    { _id: "card-2", plantCode: "ID20", binNo: "B02", materialId: "material-1", category: "Damage" }
+  ], [
+    { _id: { stackCardId: "card-1", plantCode: "ID20", binNo: "B01", materialId: "material-1", category: "Good" }, balance: 45 },
+    { _id: { stackCardId: null, plantCode: "ID20", binNo: "B02", materialId: "material-1", category: "Damage" }, balance: 5 }
+  ], categories);
+  assert.deepEqual(balances.map(row => [row.categoryId, row.categoryName, row.balance]), [
+    ["good-id", "Good Stock", 45],
+    ["damage-id", "Damage Stock", 5]
+  ]);
+  assert.equal(balances.every(row => row.hasTransactions), true);
+});
+
+test("a category rename is resolved through its historical name and empty labels remain uncategorised", () => {
+  const renamedCategory = {
+    _id: "category-id", plantId: "plant-1", plantCode: "ID20",
+    categoryName: "Premium", historicalNames: []
+  };
+  const result = buildStackCardCategoryBalances([
+    { _id: "card-1", plantCode: "ID20", binNo: "B01", materialId: "material-1", category: "Good", categoryId: "category-id" },
+    { _id: "card-2", plantCode: "ID20", binNo: "B02", materialId: "material-1", category: "" }
+  ], [], [renamedCategory]);
+  assert.equal(result[0].categoryId, "category-id");
+  assert.equal(result[0].categoryName, "Premium");
+  assert.equal(result[1].categoryName, "Uncategorised");
+});

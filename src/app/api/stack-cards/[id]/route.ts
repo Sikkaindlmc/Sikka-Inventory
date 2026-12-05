@@ -1,0 +1,198 @@
+import mongoose from "mongoose";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { allowedPlantFilter, apiError, requireUser } from "@/lib/auth";
+import { connectDB } from "@/lib/db";
+import { formatBinCode, parseBinCode } from "@/lib/binCode";
+import { isDuplicateKeyError, stackCardDuplicateFields, STACK_CARD_DUPLICATE_MESSAGE } from "@/lib/duplicateValidation";
+import { BinRange, CategoryMaster, Material, Plant, StackCard, Transaction } from "@/lib/models";
+import { calculateRunningBalance, negativeBalanceDate } from "@/lib/stockCalc";
+import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
+import { weightMT } from "@/lib/weightCalc";
+import { withApiResponse } from "@/lib/apiResponse";
+import { materialPlantFilter } from "@/lib/materialPlants";
+import { associatedTransactionFilter } from "@/lib/transactionDeletion";
+import { findCategoryMasterMatch } from "@/lib/stackCardCategoryStock";
+
+type Context = { params: { id: string } };
+const editSchema = z.object({
+  binNo: z.string().trim().regex(/^[A-Za-z]*[0-9]+$/).optional(),
+  category: z.string().trim().min(1).optional(),
+  openingQty: z.coerce.number().positive().optional(),
+  openingDateTime: z.coerce.date().optional()
+}).strict().refine(value => Object.keys(value).length > 0, "Provide at least one stack card change.");
+
+async function getHandler(request: Request, context: Context) {
+  try {
+    const url = new URL(request.url);
+    const user = await requireUser(url.searchParams.get("purpose") === "reports" ? "reports" : "inventory");
+    await connectDB();
+    if (!mongoose.Types.ObjectId.isValid(context.params.id)) throw new Error("Stack card not found.");
+    const stackCard = await StackCard.findById(context.params.id).lean();
+    if (!stackCard) throw new Error("Stack card not found.");
+    const plantFilter = allowedPlantFilter(user, stackCard.plantCode);
+    const [plant, material, transactions] = await Promise.all([
+      Plant.findOne({ ...plantFilter, plantCode: stackCard.plantCode }).lean(),
+      Material.findOne({ _id: stackCard.materialId, ...materialPlantFilter(stackCard.plantCode) }).lean(),
+      Transaction.find(associatedTransactionFilter(stackCard, stackCard._id)).sort({ dateTime: 1, _id: 1 }).lean()
+    ]);
+    if (!plant || !material) throw new Error("Plant or material not found.");
+    const calculated = calculateRunningBalance(transactions).map(transaction => ({
+      ...transaction, balanceWeight: weightMT(transaction.balance, material.qtyType, material.packWeight)
+    }));
+    return NextResponse.json({ stackCard, plant, material, rows: calculated, balance: calculated.at(-1)?.balance || 0 });
+  } catch (error) { return apiError(error); }
+}
+
+async function patchHandler(request: Request, context: Context) {
+  try {
+    const user = await requireUser("inventory");
+    if (user.role !== "admin") throw new Error("FORBIDDEN");
+    if (!mongoose.Types.ObjectId.isValid(context.params.id)) throw new Error("Stack card not found.");
+    const input = editSchema.parse(await request.json());
+    await connectDB();
+    await StackCard.init();
+    await initializeStockLock(context.params.id);
+    const session = await mongoose.startSession();
+    let updated: unknown;
+    try {
+      await session.withTransaction(async () => {
+        await acquireStockLock(context.params.id, session);
+        const card = await StackCard.findById(context.params.id).session(session);
+        if (!card) throw new Error("Stack card not found.");
+        const material = await Material.findById(card.materialId).session(session);
+        if (!material) throw new Error("Material not found.");
+        const nextCategory = input.category ?? card.category;
+        const categoryChanged = nextCategory !== card.category;
+        if (!material.category.includes(nextCategory)) throw new Error("Choose a valid category for this material.");
+        let nextCategoryId = card.categoryId;
+        if (categoryChanged) {
+          const plant = await Plant.findOne({ plantCode: card.plantCode }).select("_id").session(session).lean();
+          if (!plant) throw new Error("Plant not found.");
+          const categoryMasters = await CategoryMaster.find({ plantId: plant._id, status: "Active" })
+            .select("_id plantId categoryName historicalNames")
+            .session(session)
+            .lean();
+          nextCategoryId = findCategoryMasterMatch(
+            nextCategory,
+            categoryMasters.map(category => ({ ...category, plantCode: card.plantCode }))
+          ).category?._id;
+        }
+        let nextBinNo = card.binNo;
+        let nextPrefix = card.binPrefix;
+        let nextSequence = card.binSequence;
+        if (input.binNo) {
+          const parsed = parseBinCode(input.binNo);
+          const range = await BinRange.findOne({
+            plantCode: card.plantCode, prefix: parsed.prefix, active: true,
+            fromSequence: { $lte: parsed.sequence }, toSequence: { $gte: parsed.sequence }
+          }).session(session);
+          if (!range) throw new Error("BIN number is not registered for this plant.");
+          nextBinNo = formatBinCode(parsed.prefix, parsed.sequence, parseBinCode(range.from).suffixWidth);
+          nextPrefix = parsed.prefix;
+          nextSequence = parsed.sequence;
+        }
+        const duplicate = await StackCard.exists({
+          ...stackCardDuplicateFields(nextBinNo, material.materialCode, nextCategory), _id: { $ne: card._id }
+        }).session(session);
+        if (duplicate) throw new Error(STACK_CARD_DUPLICATE_MESSAGE);
+
+        const editedAt = new Date();
+        const editor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName };
+        const previousCardValues: Record<string, unknown> = {};
+        const newCardValues: Record<string, unknown> = {};
+        if (nextBinNo !== card.binNo) { previousCardValues.binNo = card.binNo; newCardValues.binNo = nextBinNo; }
+        if (categoryChanged) {
+          previousCardValues.category = card.category;
+          newCardValues.category = nextCategory;
+          previousCardValues.categoryId = card.categoryId ? String(card.categoryId) : null;
+          newCardValues.categoryId = nextCategoryId ? String(nextCategoryId) : null;
+        }
+        if (input.openingQty !== undefined && input.openingQty !== card.openingQty) { previousCardValues.openingQty = card.openingQty; newCardValues.openingQty = input.openingQty; }
+        if (input.openingDateTime && input.openingDateTime.getTime() !== card.openingDateTime.getTime()) { previousCardValues.openingDateTime = card.openingDateTime; newCardValues.openingDateTime = input.openingDateTime; }
+        const transactions = await Transaction.find({ stackCardId: card._id }).session(session);
+        for (const transaction of transactions) {
+          const previousValues: Record<string, unknown> = {};
+          const newValues: Record<string, unknown> = {};
+          if (nextBinNo !== transaction.binNo) {
+            previousValues.binNo = transaction.binNo;
+            newValues.binNo = nextBinNo;
+            transaction.binNo = nextBinNo;
+            transaction.binPrefix = nextPrefix;
+            transaction.binSequence = nextSequence;
+          }
+          if (nextCategory !== transaction.category) {
+            previousValues.category = transaction.category;
+            newValues.category = nextCategory;
+            transaction.category = nextCategory;
+          }
+          if (transaction.type === "OPENING") {
+            if (input.openingQty !== undefined && input.openingQty !== transaction.qty) {
+              previousValues.qty = transaction.qty;
+              newValues.qty = input.openingQty;
+              transaction.qty = input.openingQty;
+            }
+            if (input.openingDateTime && input.openingDateTime.getTime() !== transaction.dateTime.getTime()) {
+              previousValues.dateTime = transaction.dateTime;
+              newValues.dateTime = input.openingDateTime;
+              transaction.dateTime = input.openingDateTime;
+            }
+          }
+          if (Object.keys(previousValues).length) {
+            transaction.editedBy = editor;
+            transaction.editedAt = editedAt;
+            transaction.editHistory.push({ editedBy: editor, editedAt, previousValues, newValues });
+            await transaction.save({ session });
+          }
+        }
+
+        card.binNo = nextBinNo;
+        const duplicateFields = stackCardDuplicateFields(nextBinNo, material.materialCode, nextCategory);
+        card.binNoNormalized = duplicateFields.binNoNormalized;
+        card.binPrefix = nextPrefix;
+        card.binSequence = nextSequence;
+        card.materialCodeNormalized = duplicateFields.materialCodeNormalized;
+        card.category = nextCategory;
+        if (categoryChanged) card.set("categoryId", nextCategoryId);
+        card.categoryNormalized = duplicateFields.categoryNormalized;
+        if (input.openingQty !== undefined) card.openingQty = input.openingQty;
+        if (input.openingDateTime) card.openingDateTime = input.openingDateTime;
+        card.editedBy = editor;
+        card.editedAt = editedAt;
+        card.editHistory.push({ editedBy: editor, editedAt, previousValues: previousCardValues, newValues: newCardValues });
+        const negativeAt = negativeBalanceDate(transactions);
+        if (negativeAt) throw new Error(`This edit would make the running balance negative on ${new Date(negativeAt).toLocaleString("en-IN")}.`);
+        await card.save({ session });
+        updated = card;
+      });
+    } finally { await session.endSession(); }
+    return NextResponse.json({ item: updated });
+  } catch (error) {
+    if (isDuplicateKeyError(error)) return apiError(new Error(STACK_CARD_DUPLICATE_MESSAGE));
+    return apiError(error);
+  }
+}
+
+export const GET = withApiResponse(getHandler);
+export const PATCH = withApiResponse(patchHandler);
+export const DELETE = withApiResponse(async (request: Request, context: Context) => {
+  try {
+    const user = await requireUser("inventory");
+    if (user.role !== "admin") throw new Error("FORBIDDEN");
+    if (!mongoose.Types.ObjectId.isValid(context.params.id)) throw new Error("Stack card not found.");
+    await connectDB();
+    await initializeStockLock(context.params.id);
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        await acquireStockLock(context.params.id, session);
+        const card = await StackCard.findById(context.params.id).session(session);
+        if (!card) throw new Error("Stack card not found.");
+        const hasTransactions = await Transaction.exists({ stackCardId: card._id }).session(session);
+        if (hasTransactions) throw new Error("This Stack Card has transaction history and cannot be deleted.");
+        await StackCard.deleteOne({ _id: card._id }).session(session);
+      });
+    } finally { await session.endSession(); }
+    return NextResponse.json({ ok: true, message: "Stack Card deleted." });
+  } catch (error) { return apiError(error); }
+});

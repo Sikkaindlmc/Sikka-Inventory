@@ -1,0 +1,14 @@
+"use client";
+import { Plant } from "@/types";
+import { useI18n } from "@/i18n";
+const pages = [["dashboard", "Dashboard"], ["masters", "Data Master"], ["inventory", "Inventory"], ["reports", "Reports"]];
+const categoryActions = [["view", "View Category Master"], ["add", "Add Category"], ["edit", "Edit Category"], ["delete", "Delete Category"]];
+export default function PermissionPicker({ accessPages, accessPlants, categoryPermissions, plants, onPages, onPlants, onCategoryPermissions }: { accessPages: string[]; accessPlants: string[]; categoryPermissions: string[]; plants: Plant[]; onPages: (values: string[]) => void; onPlants: (values: string[]) => void; onCategoryPermissions: (values: string[]) => void }) {
+  const { t } = useI18n();
+  function toggle(list: string[], setter: (values: string[]) => void, value: string) { setter(list.includes(value) ? list.filter(item => item !== value) : [...list, value]); }
+  return <div className="space-y-4">
+    <div><p className="mb-2 text-xs font-semibold text-slate-600">{t("Access Pages")}</p><div className="grid grid-cols-2 gap-2">{pages.map(([id, label]) => <label key={id} className={`flex min-h-11 items-center gap-2 rounded-xl border px-3 text-xs font-medium ${accessPages.includes(id) ? "border-forest bg-mint text-forest" : "border-line text-slate-600"}`}><input type="checkbox" className="accent-forest" checked={accessPages.includes(id)} onChange={() => toggle(accessPages, onPages, id)}/>{t(label)}</label>)}</div></div>
+    <div><p className="mb-2 text-xs font-semibold text-slate-600">{t("Category Master Permissions")}</p><div className="grid grid-cols-2 gap-2">{categoryActions.map(([id, label]) => <label key={id} className={`flex min-h-11 items-center gap-2 rounded-xl border px-3 text-xs font-medium ${categoryPermissions.includes(id) ? "border-forest bg-mint text-forest" : "border-line text-slate-600"}`}><input type="checkbox" className="accent-forest" checked={categoryPermissions.includes(id)} onChange={() => toggle(categoryPermissions, onCategoryPermissions, id)}/>{t(label)}</label>)}</div></div>
+    <div><p className="mb-2 text-xs font-semibold text-slate-600">{t("Access Plants")} <span className="text-red-500">*</span></p>{plants.length ? <div className="max-h-40 space-y-1 overflow-y-auto rounded-xl border border-line p-2">{plants.map(plant => <label key={plant._id} className="flex min-h-10 items-center gap-3 rounded-lg px-2 text-xs hover:bg-canvas"><input type="checkbox" className="h-4 w-4 accent-forest" checked={accessPlants.includes(plant.plantCode)} onChange={() => toggle(accessPlants, onPlants, plant.plantCode)}/><span><b>{plant.plantCode}</b><span className="ml-2 text-slate-500">{plant.companyName}</span></span></label>)}</div> : <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">{t("Create at least one active plant before assigning access.")}</p>}</div>
+  </div>;
+}
