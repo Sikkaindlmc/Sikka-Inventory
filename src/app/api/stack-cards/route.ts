@@ -8,13 +8,12 @@ import { isDuplicateKeyError, normalizePlantCode, stackCardDuplicateFields, STAC
 import { BinRange, CategoryMaster, Material, Plant, StackCard, Transaction } from "@/lib/models";
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter } from "@/lib/materialPlants";
-import { findCategoryMasterMatch } from "@/lib/stackCardCategoryStock";
 
 const createSchema = z.object({
   plantCode: z.string().trim().min(1),
   binNo: z.string().trim().regex(/^[A-Za-z]*[0-9]+$/),
   materialId: z.string().min(1),
-  category: z.string().trim().min(1),
+  categoryId: z.string().min(1),
   openingQty: z.coerce.number().positive("Opening quantity must be greater than zero."),
   openingDateTime: z.coerce.date()
 });
@@ -122,6 +121,7 @@ async function postHandler(request: Request) {
     const plantCode = normalizePlantCode(input.plantCode);
     if (user.role !== "admin" && !user.accessPlants.includes(plantCode)) throw new Error("FORBIDDEN");
     if (!mongoose.Types.ObjectId.isValid(input.materialId)) throw new Error("Choose a valid material.");
+    if (!mongoose.Types.ObjectId.isValid(input.categoryId)) throw new Error("Choose a valid Category Master category.");
     await connectDB();
     await StackCard.init();
     const session = await mongoose.startSession();
@@ -129,14 +129,13 @@ async function postHandler(request: Request) {
     try {
       await session.withTransaction(async () => {
         const material = await Material.findOne({ _id: input.materialId, ...materialPlantFilter(plantCode), active: true }).session(session);
-        if (!material || !material.category.includes(input.category)) throw new Error("Choose a valid material and category for this plant.");
-        const plant = await Plant.findOne({ plantCode }).select("_id").session(session).lean();
-        if (!plant) throw new Error("Plant not found.");
-        const categoryMasters = await CategoryMaster.find({ plantId: plant._id, status: "Active" })
-          .select("_id plantId categoryName historicalNames")
-          .session(session)
-          .lean();
-        const categoryMatch = findCategoryMasterMatch(input.category, categoryMasters.map(category => ({ ...category, plantCode }))).category;
+        if (!material) throw new Error("Choose a valid material for this plant.");
+        const plant = await Plant.findOne({ plantCode, active: true }).select("_id").session(session).lean();
+        if (!plant) throw new Error("Choose an active plant.");
+        const category = await CategoryMaster.findOne({
+          _id: input.categoryId, plantId: plant._id, status: "Active"
+        }).select("_id categoryName").session(session).lean();
+        if (!category) throw new Error("Choose an active Category Master category for this plant.");
         const parsedBin = parseBinCode(input.binNo);
         const range = await BinRange.findOne({
           plantCode, prefix: parsedBin.prefix, active: true,
@@ -144,12 +143,12 @@ async function postHandler(request: Request) {
         }).session(session);
         if (!range) throw new Error("BIN number is not registered for this plant.");
         const binNo = formatBinCode(parsedBin.prefix, parsedBin.sequence, parseBinCode(range.from).suffixWidth);
-        const duplicateFields = stackCardDuplicateFields(binNo, material.materialCode, input.category);
+        const duplicateFields = stackCardDuplicateFields(binNo, material.materialCode, category.categoryName);
         if (await StackCard.exists(duplicateFields).session(session)) throw new Error(STACK_CARD_DUPLICATE_MESSAGE);
         const cardId = new mongoose.Types.ObjectId();
         const [card] = await StackCard.create([{
           _id: cardId, plantCode, binNo, binPrefix: parsedBin.prefix, binSequence: parsedBin.sequence,
-          materialId: material._id, categoryId: categoryMatch?._id, category: input.category, qtyType: material.qtyType,
+          materialId: material._id, categoryId: category._id, category: category.categoryName, qtyType: material.qtyType,
           openingQty: input.openingQty, openingDateTime: input.openingDateTime,
           ...duplicateFields,
           createdBy: { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName }
@@ -157,7 +156,7 @@ async function postHandler(request: Request) {
         await Transaction.create([{
           type: "OPENING", stackCardId: card._id, plantCode, binNo,
           binPrefix: parsedBin.prefix, binSequence: parsedBin.sequence,
-          materialId: material._id, category: card.category, qty: input.openingQty,
+          materialId: material._id, category: category.categoryName, qty: input.openingQty,
           truckNo: "", documentNo: "", dateTime: input.openingDateTime,
           createdBy: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName }
         }], { session });

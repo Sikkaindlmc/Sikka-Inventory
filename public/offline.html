@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#174c3c">
+  <title>Offline - Sikka Inventory</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { display: grid; min-height: 100dvh; margin: 0; place-items: center; padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom)); background: #f5f7f5; color: #14251f; font: 16px Arial, sans-serif; text-align: center; overscroll-behavior-y: contain; }
+    main { width: min(100%, 380px); padding: 28px; border: 1px solid #e4e9e5; border-radius: 20px; background: #fff; box-shadow: 0 8px 32px #14251f12; }
+    img { width: 88px; height: 88px; object-fit: contain; }
+    h1 { margin: 18px 0 8px; font-size: 22px; }
+    p { color: #64748b; line-height: 1.5; }
+    button { min-height: 48px; margin-top: 12px; border: 0; border-radius: 12px; background: #174c3c; padding: 0 22px; color: white; font: inherit; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="/logo.jpg" alt="SIKKA">
+    <h1>No internet connection</h1>
+    <p>Sikka Inventory needs an internet connection to load current stock and reports. Reconnect and try again.</p>
+    <button type="button" onclick="location.reload()">Retry</button>
+  </main>
+</body>
+</html>

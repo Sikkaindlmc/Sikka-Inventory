@@ -8,6 +8,7 @@ import { enumerateBinRanges, parseBinCode, parseBinRange } from "../src/lib/binC
 import { hasAnyCategoryMasterPermission, hasCategoryMasterPermission, hasPageAccess, hasPlantAccess } from "../src/lib/permissions";
 import { buildPlantCategoryBalances } from "../src/lib/dashboardCategories";
 import { buildStackCardCategoryBalances, categoryNameVariants, categoryNamesMatch, findCategoryMasterMatch } from "../src/lib/stackCardCategoryStock";
+import { uniquePlantCategoryOptions } from "../src/lib/plantCategoryOptions";
 import { groupTransitTypeRecords, transitTypeGroupMatchesSearch } from "../src/lib/transitTypeGroups";
 import { partitionTransitTypeBatch } from "../src/lib/transitTypeBatch";
 import {
@@ -15,6 +16,8 @@ import {
   transactionDeleteConfirmationSchema, transactionLockKey
 } from "../src/lib/transactionDeletion";
 import { splitStackCardRows } from "../src/lib/stackCardLayout";
+import { buildStackCardDisplayRows } from "../src/lib/stackCardDisplayRows";
+import type { Tx } from "../src/types";
 import { normalizePlantCode, plantCodeMatchPattern, stackCardDuplicateFields } from "../src/lib/duplicateValidation";
 import type { SessionUser } from "../src/lib/auth";
 import { movementSchema, stackCardMatchesMovementSelection } from "../src/lib/validation";
@@ -63,6 +66,23 @@ test("deleted transactions stay visible but do not alter running balances", () =
 test("stack card PDF pagination keeps 16 ruled rows per landscape page", () => {
   const pages = splitStackCardRows(Array.from({ length: 26 }, (_, index) => index));
   assert.deepEqual(pages.map(page => page.length), [16, 10]);
+});
+
+test("Stack Card HTML and PDF share row values, weights, dates and deleted entries", () => {
+  const rows: Tx[] = [
+    { _id: "open", type: "OPENING", qty: 100, balance: 100, dateTime: "2026-04-01T10:00:00Z", transitType: "", createdBy: { fullName: "Supervisor" } } as Tx,
+    { _id: "in", type: "INWARD", qty: 25, balance: 125, dateTime: "2026-04-02T10:00:00Z", transitType: "STO", createdBy: { fullName: "Supervisor" } } as Tx,
+    { _id: "deleted", type: "OUTWARD", qty: 10, balance: 115, dateTime: "2026-04-03T10:00:00Z", transitType: "Customer", createdBy: { fullName: "Supervisor" }, isDeleted: true } as Tx
+  ];
+  const displayRows = buildStackCardDisplayRows(rows, "Box", 1);
+  assert.deepEqual(displayRows.map(row => [row.opening, row.inward, row.outward, row.balance, row.weightMT]), [
+    ["100", "", "", "100", "0.1"],
+    ["100", "25", "", "125", "0.125"],
+    ["125", "", "10", "115", "0.115"]
+  ]);
+  assert.equal(displayRows[0].date, "01-Apr-2026");
+  assert.equal(displayRows[1].transitType, "STO");
+  assert.equal(displayRows[2].tx.isDeleted, true);
 });
 
 test("inward and outward movement validation accepts configured transit names and positive quantities", () => {
@@ -339,6 +359,18 @@ test("Stack Card category text resolves to its stable plant category ID, includi
     ["damage-id", "Damage Stock", 5]
   ]);
   assert.equal(balances.every(row => row.hasTransactions), true);
+});
+
+test("plant category options exclude inactive records, deduplicate names, and sort alphabetically", () => {
+  assert.deepEqual(uniquePlantCategoryOptions([
+    { _id: "damage", categoryName: "Damage Stock", status: "Active" },
+    { _id: "good-duplicate", categoryName: "good stock", normalizedCategoryName: "good stock", status: "Active" },
+    { _id: "good", categoryName: "Good Stock", normalizedCategoryName: "good stock", status: "Active" },
+    { _id: "inactive", categoryName: "Rejection Stock", status: "Inactive" }
+  ]), [
+    { _id: "damage", categoryName: "Damage Stock" },
+    { _id: "good", categoryName: "Good Stock" }
+  ]);
 });
 
 test("a category rename is resolved through its historical name and empty labels remain uncategorised", () => {

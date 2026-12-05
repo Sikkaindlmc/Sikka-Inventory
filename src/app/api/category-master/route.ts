@@ -5,8 +5,9 @@ import { apiError, requireUser } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { CategoryMaster, Plant } from "@/lib/models";
 import { hasAnyCategoryMasterPermission, hasCategoryMasterPermission, hasPlantAccess } from "@/lib/permissions";
-import { normalizeDuplicateValue, isDuplicateKeyError } from "@/lib/duplicateValidation";
+import { normalizeDuplicateValue, normalizePlantCode, isDuplicateKeyError } from "@/lib/duplicateValidation";
 import { withApiResponse } from "@/lib/apiResponse";
+import { uniquePlantCategoryOptions } from "@/lib/plantCategoryOptions";
 
 function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -14,11 +15,33 @@ function escapeRegex(value: string) {
 
 async function getHandler(request: Request) {
   try {
+    const url = new URL(request.url);
+    const plantFilterValue = url.searchParams.get("plant");
+    if (plantFilterValue !== null) {
+      const user = await requireUser("inventory");
+      if (plantFilterValue.length < 1) throw new Error("Choose a plant.");
+      await connectDB();
+      const plantFilter = mongoose.Types.ObjectId.isValid(plantFilterValue)
+        ? { _id: plantFilterValue, active: true }
+        : { plantCode: normalizePlantCode(plantFilterValue), active: true };
+      const selectedPlant = await Plant.findOne(plantFilter).select("_id plantCode").lean();
+      if (!selectedPlant) throw new Error("Plant not found or inactive.");
+      if (!hasPlantAccess(user, selectedPlant.plantCode)) throw new Error("FORBIDDEN");
+      const records = await CategoryMaster.find({ plantId: selectedPlant._id, status: "Active" })
+        .select("_id categoryName normalizedCategoryName status")
+        .sort({ categoryName: 1, _id: 1 })
+        .lean();
+      const items = uniquePlantCategoryOptions(records).map(category => ({
+        _id: category._id,
+        name: category.categoryName
+      }));
+      return NextResponse.json(items, { headers: { "Cache-Control": "no-store, max-age=0" } });
+    }
+
     const user = await requireUser();
     if (!hasAnyCategoryMasterPermission(user)) throw new Error("FORBIDDEN");
     await connectDB();
 
-    const url = new URL(request.url);
     const page = z.coerce.number().int().min(1).parse(url.searchParams.get("page") || "1");
     const limit = z.coerce.number().int().min(1).max(100).parse(url.searchParams.get("limit") || "50");
     const plantCode = url.searchParams.get("plantCode")?.trim().toUpperCase() || "";

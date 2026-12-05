@@ -4,7 +4,7 @@ import { z } from "zod";
 import { allowedPlantFilter, apiError, requireUser } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { formatBinCode, parseBinCode } from "@/lib/binCode";
-import { isDuplicateKeyError, stackCardDuplicateFields, STACK_CARD_DUPLICATE_MESSAGE } from "@/lib/duplicateValidation";
+import { isDuplicateKeyError, normalizePlantCode, stackCardDuplicateFields, STACK_CARD_DUPLICATE_MESSAGE } from "@/lib/duplicateValidation";
 import { BinRange, CategoryMaster, Material, Plant, StackCard, Transaction } from "@/lib/models";
 import { calculateRunningBalance, negativeBalanceDate } from "@/lib/stockCalc";
 import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
@@ -12,12 +12,13 @@ import { weightMT } from "@/lib/weightCalc";
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter } from "@/lib/materialPlants";
 import { associatedTransactionFilter } from "@/lib/transactionDeletion";
-import { findCategoryMasterMatch } from "@/lib/stackCardCategoryStock";
+import { hasPlantAccess } from "@/lib/permissions";
 
 type Context = { params: { id: string } };
 const editSchema = z.object({
+  plantCode: z.string().trim().min(1),
   binNo: z.string().trim().regex(/^[A-Za-z]*[0-9]+$/).optional(),
-  category: z.string().trim().min(1).optional(),
+  categoryId: z.string().regex(/^[a-f\d]{24}$/i),
   openingQty: z.coerce.number().positive().optional(),
   openingDateTime: z.coerce.date().optional()
 }).strict().refine(value => Object.keys(value).length > 0, "Provide at least one stack card change.");
@@ -60,31 +61,29 @@ async function patchHandler(request: Request, context: Context) {
         await acquireStockLock(context.params.id, session);
         const card = await StackCard.findById(context.params.id).session(session);
         if (!card) throw new Error("Stack card not found.");
-        const material = await Material.findById(card.materialId).session(session);
-        if (!material) throw new Error("Material not found.");
-        const nextCategory = input.category ?? card.category;
-        const categoryChanged = nextCategory !== card.category;
-        if (!material.category.includes(nextCategory)) throw new Error("Choose a valid category for this material.");
-        let nextCategoryId = card.categoryId;
-        if (categoryChanged) {
-          const plant = await Plant.findOne({ plantCode: card.plantCode }).select("_id").session(session).lean();
-          if (!plant) throw new Error("Plant not found.");
-          const categoryMasters = await CategoryMaster.find({ plantId: plant._id, status: "Active" })
-            .select("_id plantId categoryName historicalNames")
-            .session(session)
-            .lean();
-          nextCategoryId = findCategoryMasterMatch(
-            nextCategory,
-            categoryMasters.map(category => ({ ...category, plantCode: card.plantCode }))
-          ).category?._id;
-        }
+        const nextPlantCode = normalizePlantCode(input.plantCode);
+        if (!hasPlantAccess(user, nextPlantCode)) throw new Error("FORBIDDEN");
+        const plant = await Plant.findOne({ plantCode: nextPlantCode, active: true }).select("_id").session(session).lean();
+        if (!plant) throw new Error("Choose an active plant.");
+        const material = await Material.findOne({
+          _id: card.materialId, ...materialPlantFilter(nextPlantCode), active: true
+        }).session(session);
+        if (!material) throw new Error("This material is not assigned to the selected plant.");
+        const categoryMaster = await CategoryMaster.findOne({
+          _id: input.categoryId, plantId: plant._id, status: "Active"
+        }).select("_id categoryName").session(session).lean();
+        if (!categoryMaster) throw new Error("Choose an active Category Master category for this plant.");
+        const nextCategoryId = categoryMaster._id;
+        const nextCategory = categoryMaster.categoryName;
+        const plantChanged = nextPlantCode !== card.plantCode;
+        const categoryChanged = nextCategory !== card.category || String(nextCategoryId) !== String(card.categoryId || "");
         let nextBinNo = card.binNo;
         let nextPrefix = card.binPrefix;
         let nextSequence = card.binSequence;
-        if (input.binNo) {
-          const parsed = parseBinCode(input.binNo);
+        if (input.binNo || plantChanged) {
+          const parsed = parseBinCode(input.binNo || card.binNo);
           const range = await BinRange.findOne({
-            plantCode: card.plantCode, prefix: parsed.prefix, active: true,
+            plantCode: nextPlantCode, prefix: parsed.prefix, active: true,
             fromSequence: { $lte: parsed.sequence }, toSequence: { $gte: parsed.sequence }
           }).session(session);
           if (!range) throw new Error("BIN number is not registered for this plant.");
@@ -101,6 +100,7 @@ async function patchHandler(request: Request, context: Context) {
         const editor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName };
         const previousCardValues: Record<string, unknown> = {};
         const newCardValues: Record<string, unknown> = {};
+        if (plantChanged) { previousCardValues.plantCode = card.plantCode; newCardValues.plantCode = nextPlantCode; }
         if (nextBinNo !== card.binNo) { previousCardValues.binNo = card.binNo; newCardValues.binNo = nextBinNo; }
         if (categoryChanged) {
           previousCardValues.category = card.category;
@@ -114,6 +114,11 @@ async function patchHandler(request: Request, context: Context) {
         for (const transaction of transactions) {
           const previousValues: Record<string, unknown> = {};
           const newValues: Record<string, unknown> = {};
+          if (transaction.plantCode !== nextPlantCode) {
+            previousValues.plantCode = transaction.plantCode;
+            newValues.plantCode = nextPlantCode;
+            transaction.plantCode = nextPlantCode;
+          }
           if (nextBinNo !== transaction.binNo) {
             previousValues.binNo = transaction.binNo;
             newValues.binNo = nextBinNo;
@@ -146,6 +151,7 @@ async function patchHandler(request: Request, context: Context) {
           }
         }
 
+        card.plantCode = nextPlantCode;
         card.binNo = nextBinNo;
         const duplicateFields = stackCardDuplicateFields(nextBinNo, material.materialCode, nextCategory);
         card.binNoNormalized = duplicateFields.binNoNormalized;
@@ -153,7 +159,7 @@ async function patchHandler(request: Request, context: Context) {
         card.binSequence = nextSequence;
         card.materialCodeNormalized = duplicateFields.materialCodeNormalized;
         card.category = nextCategory;
-        if (categoryChanged) card.set("categoryId", nextCategoryId);
+        card.set("categoryId", nextCategoryId);
         card.categoryNormalized = duplicateFields.categoryNormalized;
         if (input.openingQty !== undefined) card.openingQty = input.openingQty;
         if (input.openingDateTime) card.openingDateTime = input.openingDateTime;

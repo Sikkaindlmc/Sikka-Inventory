@@ -24,7 +24,7 @@ function friendlyFailure(status: number) {
 export async function apiRequest<T = unknown>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, init);
+    response = await fetch(url, { ...init, credentials: init?.credentials ?? "include" });
   } catch {
     throw new ApiRequestError(translateForCurrentLanguage("Server not reachable. Please check your connection and try again."));
   }

@@ -58,6 +58,68 @@ Collections: users, plants, materials, binranges, qtytypes, categories, transact
 
 6. Redeploy after setting or changing Vercel environment variables. Keep the JWT secret and admin password private; remove the one-time `ADMIN_*` values from Vercel once seeding is complete if they are no longer needed.
 
+## Progressive Web App
+
+The site is installable on Android Chrome/Edge, Windows Chrome/Edge, and iOS/iPadOS Safari over HTTPS. The web manifest is `public/manifest.json`; its icon, Windows tile, favicon, Apple touch icon, and common iOS startup-image assets are generated from `public/logo.jpg`:
+
+```powershell
+npm run pwa:assets
+```
+
+Chrome/Edge show an **Install Sikka Inventory** prompt when the browser supports installation; the same action is available in Profile. On iPhone/iPad Safari, use **Share → Add to Home Screen**. Installed PWAs suppress install prompts.
+
+The service worker serves navigations from the network and uses stale-while-revalidate only for static assets. It never caches authenticated API data. When the browser is offline, navigation shows the Retry page and the app displays an Offline banner. The app-version endpoint is checked on open and every 30 minutes; deployments identified by Vercel commit SHA offer **New version available - Refresh**. Updates to the website do not require reinstalling.
+
+PDF/Excel downloads in Android and Windows browsers use the normal browser download flow. On iPhone/iPad, PDF files are sent to the system share sheet, where the user can choose Save to Files, Print, Mail, or another app. PWA storage permissions are controlled by each browser/OS; a website cannot retain permanent storage permission.
+
+## Android app (Capacitor)
+
+The Android wrapper uses package ID `com.sikka.inventory`, Capacitor 8, Android 7.0+ (min SDK 24), and targets API 36 (Android 16). Capacitor 9 requires API 26, so version 8 is the newest line that keeps Android 7 support. The Android Gradle Plugin and wrapper use the Capacitor 8 migration versions (8.13.0 / 8.14.3). The app opens `https://inventory.sikkaind.com` directly, so web deployments update the installed app automatically; native changes (permissions, download handling, or minimum supported app version) require a new APK/AAB. `MIN_REQUIRED_APK_VERSION_CODE` and `APK_DOWNLOAD_URL` can enforce and link to a native update; leave the minimum at `1` unless a new APK is required.
+
+Stack Card preview is rendered as responsive HTML (not an embedded PDF viewer); PDF export uses the same shared row calculations. Capacitor routes generated Blob/Data PDFs and same-origin downloads to MediaStore on Android 10+, and to Downloads with a runtime storage permission on Android 7–9. Other HTTPS WebView download links use Android DownloadManager. The preview enables pinch zoom and provides download/print controls; its native Print button saves the PDF for printing from a PDF viewer. Stock Report printing uses Android PrintManager in the wrapper.
+
+Build and install an unsigned-for-release debug APK for device testing:
+
+```powershell
+npx cap sync android
+.\android\gradlew.bat -p .\android assembleDebug
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r android\app\build\outputs\apk\debug\app-debug.apk
+```
+
+WebView debugging is enabled in debug builds only. With USB debugging enabled, open `chrome://inspect/#devices` in desktop Chrome to inspect the app WebView. Native logs can be filtered with:
+
+```powershell
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" logcat -s SikkaInventory SikkaDownloads chromium
+```
+
+To create a release signing key once, run this from the repository root and follow the hidden password prompts:
+
+```powershell
+keytool -genkeypair -v -keystore android\app\sikka-release.jks -alias sikka-release -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Back up the `.jks` file and both passwords in separate secure locations. They are required for every future update and must never be committed or sent in chat. `.jks`, `.keystore`, `.apk` and `.aab` files are ignored by Git.
+
+To build the signed release APK and Play Store AAB, run:
+
+```powershell
+npx cap sync android
+.\scripts\build-android-release.ps1
+```
+
+The script asks for the keystore path, alias and passwords without echoing the passwords or saving them in the project. Outputs:
+
+- `android\app\build\outputs\apk\release\app-release.apk`
+- `android\app\build\outputs\bundle\release\app-release.aab`
+
+Install on a connected Android phone with USB debugging enabled:
+
+```powershell
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r android\app\build\outputs\apk\release\app-release.apk
+```
+
+To share it, send `app-release.apk` as a **document** in WhatsApp. For every new APK, increase `versionCode` in `android\app\build.gradle`; publish the APK at the configured download URL and raise `MIN_REQUIRED_APK_VERSION_CODE` on Vercel only when the old native app must be blocked. Web UI and API changes do not need an APK rebuild.
+
 ## Validation and tests
 
 ```sh

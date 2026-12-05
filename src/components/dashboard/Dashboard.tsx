@@ -28,7 +28,7 @@ export default function Dashboard() {
     <PageTitle eyebrow="Warehouse overview" title="Dashboard" description="Stock position as of the selected date."/>
     <DashboardFilters plants={data?.plants || []} plantCode={plantCode} date={date} allPlants onPlantChange={value => { setPlantCode(value); setPage(1); }} onDateChange={value => { setDate(value); setPage(1); }}/>
     {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">Could not load dashboard stock: {error.message}</p>}
-    <div className="mb-5 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] items-stretch gap-4">
+    <div className="mb-5 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
       {isLoading && !data ? Array.from({ length: 2 }, (_, index) => <WidgetSkeleton key={index}/>) :
         (data?.plantTotals || []).map(plant => <button key={plant.plantCode} type="button" onClick={() => setDetailPlantCode(plant.plantCode)} className={widgetClass}>
           <span className="flex w-full items-start justify-between gap-3">

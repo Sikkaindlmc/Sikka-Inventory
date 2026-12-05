@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
 import { pdf } from "@react-pdf/renderer";
 import { fetcher } from "@/lib/client";
+import { notifyNativeDownload, saveDownload } from "@/lib/nativeDownloads";
 import { stackCardFileName } from "@/lib/stackCardFileName";
 import StackCardDocument from "@/components/report/StackCardDocument";
 import { StackCardData } from "@/types";
@@ -22,14 +23,9 @@ export default function StackCardDownloadButton({ plantCode, binNo, materialId, 
       const firstCard = items[0];
       if (!firstCard) throw new Error("No matching Stack Cards found.");
       const blob = await pdf(<StackCardDocument data={items}/>).toBlob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = stackCardFileName(firstCard.stackCard.plantCode, firstCard.stackCard.binNo, firstCard.material.materialCode);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const fileName = stackCardFileName(firstCard.stackCard.plantCode, firstCard.stackCard.binNo, firstCard.material.materialCode);
+      const saved = await saveDownload(blob, fileName, "application/pdf");
+      notifyNativeDownload(saved, "Stack Card");
     } catch (downloadError) {
       setError(downloadError instanceof Error ? downloadError.message : "PDF generation failed. Please try again.");
     } finally {

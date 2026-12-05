@@ -1,21 +1,10 @@
 import { Document, Font, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
-import { StackCardData, Tx } from "@/types";
+import { StackCardData } from "@/types";
 import { splitStackCardRows, STACK_CARD_ROWS_PER_PAGE } from "@/lib/stackCardLayout";
-import { weightMT } from "@/lib/weightCalc";
+import { buildStackCardDisplayRows, STACK_CARD_COLUMNS } from "@/lib/stackCardDisplayRows";
 
 Font.register({ family: "Kalam", src: "/fonts/Kalam-Regular.ttf" });
 
-const columns = [
-  { title: "Date", width: "9%" },
-  { title: "Transit Type", width: "11%" },
-  { title: "Opening", width: "10%" },
-  { title: "Inward Qty", width: "10%" },
-  { title: "Outward Qty", width: "10%" },
-  { title: "Truck No.", width: "12%" },
-  { title: "Balance Qty", width: "12%" },
-  { title: "Weight MT", width: "10%" },
-  { title: "Supervisor", width: "16%" }
-];
 const styles = StyleSheet.create({
   page: { paddingTop: 16, paddingBottom: 18, paddingHorizontal: 20, fontFamily: "Helvetica", color: "#000000", backgroundColor: "#ffffff" },
   metaRow: { width: "100%", flexDirection: "row", borderLeftWidth: 0.7, borderTopWidth: 0.7, borderColor: "#000000" },
@@ -47,22 +36,6 @@ const styles = StyleSheet.create({
   footerText: { fontSize: 7, textAlign: "center" }
 });
 
-type DisplayRow = {
-  tx: Tx;
-  transitType: string;
-  opening: string;
-  inward: string;
-  outward: string;
-  balance: string;
-  weightMT: string;
-};
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(value)).replaceAll(" ", "-");
-}
-function formatQty(value: number) {
-  return Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 3 });
-}
 function variation(id: string, field: number) {
   let hash = 0;
   const seed = `${id}:${field}`;
@@ -75,31 +48,14 @@ function variation(id: string, field: number) {
     opacity: 0.9 + (Math.abs(hash >> 15) % 10) / 100
   };
 }
-function buildRows(rows: Tx[], qtyType: string, packWeight: number): DisplayRow[] {
-  let previousBalance = 0;
-  return rows.map(tx => {
-    const opening = tx.type === "OPENING" ? tx.qty : previousBalance;
-    const balance = tx.balance;
-    previousBalance = balance;
-    return {
-      tx,
-      transitType: tx.transitType || (tx.type === "OPENING" ? "Opening" : tx.type === "INWARD" ? "Inward" : "Outward"),
-      opening: formatQty(opening),
-      inward: tx.type === "INWARD" ? formatQty(tx.qty) : "",
-      outward: tx.type === "OUTWARD" ? formatQty(tx.qty) : "",
-      balance: formatQty(balance),
-      weightMT: packWeight > 0 ? formatQty(weightMT(balance, qtyType, packWeight)) : "-"
-    };
-  });
-}
 function Handwriting({ value, id, field }: { value: string; id: string; field: number }) {
   const tilt = variation(id, field);
   return <Text wrap={false} style={[styles.value, { marginTop: tilt.shift, fontSize: tilt.fontSize, opacity: tilt.opacity, transform: `rotate(${tilt.rotation}deg)` }]}>{value}</Text>;
 }
-function PaperRow({ row }: { row?: DisplayRow }) {
+function PaperRow({ row }: { row?: ReturnType<typeof buildStackCardDisplayRows>[number] }) {
   const tx = row?.tx;
   const values = row ? [
-    formatDate(tx!.dateTime),
+    row.date,
     row.transitType,
     row.opening,
     row.inward,
@@ -108,9 +64,9 @@ function PaperRow({ row }: { row?: DisplayRow }) {
     row.balance,
     row.weightMT,
     tx!.createdBy.fullName
-  ] : Array.from({ length: columns.length }, () => "");
+  ] : Array.from({ length: STACK_CARD_COLUMNS.length }, () => "");
   return <View style={[styles.row, tx?.isDeleted ? styles.deletedRow : undefined]}>
-    {values.map((value, index) => <View key={columns[index].title} style={[styles.cell, { width: columns[index].width }]}>
+    {values.map((value, index) => <View key={STACK_CARD_COLUMNS[index].title} style={[styles.cell, { width: STACK_CARD_COLUMNS[index].width }]}>
       {value.length > 0 && tx ? index === 1 && tx.isDeleted
         ? <View><Handwriting value={value} id={tx._id} field={index}/><Text style={styles.deletedNote}>Deleted</Text></View>
         : <Handwriting value={value} id={tx._id} field={index}/>
@@ -129,7 +85,7 @@ export default function StackCardDocument({ data }: { data: StackCardData | Stac
   const firstCard = cards[0];
   return <Document title={firstCard ? `Stack Card ${firstCard.stackCard.binNo}` : "Stack Card"} author="Sikka Inventory">
     {cards.flatMap(card => {
-      const rows = buildRows(card.rows, card.material.qtyType, card.material.packWeight);
+      const rows = buildStackCardDisplayRows(card.rows, card.material.qtyType, card.material.packWeight);
       const pages = splitStackCardRows(rows, STACK_CARD_ROWS_PER_PAGE);
       return pages.map((pageRows, pageIndex) => <Page key={`${card.stackCard._id}-${pageIndex}`} size="A4" orientation="landscape" style={styles.page} wrap={false}>
         <View style={[styles.metaRow, styles.firstMetaRow]}>
@@ -159,7 +115,7 @@ export default function StackCardDocument({ data }: { data: StackCardData | Stac
           <MetaCell width="15%"><Text style={styles.metaValue}>{card.stackCard.category}</Text></MetaCell>
         </View>
         <View style={styles.table}>
-          <View style={styles.tableHeader}>{columns.map(column => <View key={column.title} style={[styles.headerCell, { width: column.width }]}><Text style={styles.headerText}>{column.title}</Text></View>)}</View>
+          <View style={styles.tableHeader}>{STACK_CARD_COLUMNS.map(column => <View key={column.title} style={[styles.headerCell, { width: column.width }]}><Text style={styles.headerText}>{column.title}</Text></View>)}</View>
           {Array.from({ length: STACK_CARD_ROWS_PER_PAGE }, (_, rowIndex) => <PaperRow key={pageIndex * STACK_CARD_ROWS_PER_PAGE + rowIndex} row={pageRows[rowIndex]}/>)}
         </View>
         <View style={styles.footer}><Text style={styles.footerText}>This Stack Card digitally generated consider as Original</Text></View>

@@ -9,12 +9,7 @@ import { materialPlantCodes, materialPlantFilter, materialPlantsFilter } from "@
 import { weightMT } from "@/lib/weightCalc";
 import { normalizeDuplicateValue } from "@/lib/duplicateValidation";
 import { buildPlantCategoryBalances } from "@/lib/dashboardCategories";
-import { buildStackCardCategoryBalances, categoryNamesMatch, standardCategoryBucket } from "@/lib/stackCardCategoryStock";
-
-function dashboardCategoryName(categoryName: string) {
-  const bucket = standardCategoryBucket(categoryName);
-  return bucket ? `${bucket[0].toUpperCase()}${bucket.slice(1)}` : categoryName;
-}
+import { buildStackCardCategoryBalances, standardCategoryBucket } from "@/lib/stackCardCategoryStock";
 
 async function getHandler(request: Request) {
   try {
@@ -74,8 +69,7 @@ async function getHandler(request: Request) {
       if (!material || !assignedKeys.has(key)) continue;
       const current = rowBalances.get(key) || { total: 0, categories: {} };
       current.total += stock.balance;
-      const materialCategory = material.category.find(name => categoryNamesMatch(name, stock.card.category || "")) || stock.categoryName;
-      current.categories[materialCategory] = (current.categories[materialCategory] || 0) + stock.balance;
+      current.categories[stock.categoryName] = (current.categories[stock.categoryName] || 0) + stock.balance;
       rowBalances.set(key, current);
     }
 
@@ -109,7 +103,7 @@ async function getHandler(request: Request) {
     for (const category of categories) {
       const key = normalizeDuplicateValue(category.plantCode);
       const names = categoriesByPlant.get(key) || [];
-      names.push(dashboardCategoryName(category.categoryName));
+      names.push(category.categoryName);
       categoriesByPlant.set(key, names);
     }
     const categoryQuantitiesByPlant = new Map<string, Map<string, number>>();
@@ -123,7 +117,7 @@ async function getHandler(request: Request) {
       const plantKey = normalizeDuplicateValue(stock.card.plantCode);
       plantBalance.set(plantKey, (plantBalance.get(plantKey) || 0) + stock.balance);
       plantWeight.set(plantKey, (plantWeight.get(plantKey) || 0) + weightMT(stock.balance, material.qtyType, material.packWeight));
-      const categoryName = dashboardCategoryName(stock.categoryName);
+      const categoryName = stock.categoryName;
       const categoryKey = normalizeDuplicateValue(categoryName);
       const quantities = categoryQuantitiesByPlant.get(plantKey) || new Map<string, number>();
       quantities.set(categoryKey, (quantities.get(categoryKey) || 0) + stock.balance);

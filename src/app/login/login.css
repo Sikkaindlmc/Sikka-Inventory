@@ -9,7 +9,7 @@
   --sikka-login-success: #188918;
   --sikka-login-error: #d32f2f;
   display: grid;
-  min-height: 100svh;
+  min-height: 100dvh;
   grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
   background: var(--sikka-login-background);
   color: var(--sikka-login-main-text);
@@ -21,7 +21,7 @@
   isolation: isolate;
   display: flex;
   min-width: 0;
-  min-height: 100svh;
+  min-height: 100dvh;
   flex-direction: column;
   justify-content: space-between;
   overflow: hidden;
@@ -162,7 +162,7 @@
 .sikka-login-form-side {
   display: flex;
   min-width: 0;
-  min-height: 100svh;
+  min-height: 100dvh;
   align-items: center;
   justify-content: center;
   padding: clamp(28px, 5vw, 72px);
@@ -261,7 +261,7 @@
   padding: 0 14px 0 44px;
   color: var(--sikka-login-main-text);
   font-family: inherit;
-  font-size: 14px;
+  font-size: 16px;
   outline: none;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
@@ -295,8 +295,8 @@
   top: 5px;
   right: 5px;
   display: grid;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   place-items: center;
   border: 0;
   border-radius: 7px;
@@ -409,80 +409,17 @@
   .sikka-login-page {
     display: flex;
     flex-direction: column;
+    padding-top: env(safe-area-inset-top);
   }
 
   .sikka-login-brand {
-    min-height: 0;
-    padding: 24px 24px 25px;
-  }
-
-  .sikka-login-brand-top {
-    gap: 11px;
-  }
-
-  .sikka-login-brand-logo {
-    width: 42px;
-    height: 42px;
-    border-radius: 11px;
-  }
-
-  .sikka-login-wordmark {
-    font-size: 13px;
-  }
-
-  .sikka-login-brand-copy {
-    margin: 22px 0 0;
-  }
-
-  .sikka-login-eyebrow {
-    margin-bottom: 8px;
-    font-size: 10px;
-  }
-
-  .sikka-login-brand-heading {
-    max-width: 500px;
-    font-size: clamp(25px, 7vw, 34px);
-    letter-spacing: -0.035em;
-  }
-
-  .sikka-login-brand-description {
-    margin-top: 9px;
-    font-size: 13px;
-    line-height: 1.5;
-  }
-
-  .sikka-login-features {
-    grid-template-columns: 1fr;
-    gap: 8px;
-    margin-top: 15px;
-  }
-
-  .sikka-login-feature {
-    gap: 9px;
-    font-size: 11px;
-  }
-
-  .sikka-login-feature-icon {
-    width: 29px;
-    height: 29px;
-    border-radius: 8px;
-  }
-
-  .sikka-login-feature-icon svg {
-    width: 15px;
-    height: 15px;
-  }
-
-  .sikka-login-brand-footer {
-    display: block;
-    margin-top: 20px;
-    font-size: 10px;
+    display: none;
   }
 
   .sikka-login-form-side {
-    min-height: 0;
+    min-height: 100dvh;
     flex: 1;
-    align-items: flex-start;
+    align-items: center;
     padding: 20px 18px max(24px, env(safe-area-inset-bottom));
   }
 
@@ -523,11 +460,6 @@
 }
 
 @media (max-width: 360px) {
-  .sikka-login-brand {
-    padding-right: 18px;
-    padding-left: 18px;
-  }
-
   .sikka-login-form-side {
     padding-right: 12px;
     padding-left: 12px;

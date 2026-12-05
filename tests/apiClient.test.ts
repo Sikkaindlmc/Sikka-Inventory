@@ -45,6 +45,21 @@ test("API client turns non-JSON and API error responses into friendly messages",
   }
 });
 
+test("API client includes the persistent session cookie on requests", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (_input, init) => {
+      assert.equal(init?.credentials, "include");
+      return new Response(JSON.stringify({ success: true, message: "OK", data: { id: "user-1" } }), {
+        headers: { "Content-Type": "application/json" }
+      });
+    };
+    assert.deepEqual(await apiRequest("/api/auth/me"), { id: "user-1" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("FORBIDDEN API errors return HTTP 403", async () => {
   const response = apiErrorResponse(new Error("FORBIDDEN"));
   assert.equal(response.status, 403);

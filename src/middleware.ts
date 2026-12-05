@@ -3,7 +3,8 @@ import { middlewareSession } from "@/lib/session";
 
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
-  if (/\.(?:avif|css|gif|ico|jpe?g|js|json|map|png|svg|txt|webp|woff2?|ttf)$/i.test(pathname)) {
+  if (pathname === "/offline.html" ||
+      /\.(?:avif|css|gif|ico|jpe?g|js|json|map|png|svg|txt|webmanifest|webp|woff2?|ttf)$/i.test(pathname)) {
     return NextResponse.next();
   }
   if (pathname === "/login" &&
@@ -15,7 +16,8 @@ export async function middleware(request: NextRequest) {
   const session = await middlewareSession(request);
   const isApi = pathname.startsWith("/api/");
   const isPublicRoute = pathname === "/login" || pathname === "/forbidden" ||
-    pathname === "/api/auth/login" || pathname === "/api/auth/logout" || pathname === "/api/health/db";
+    pathname === "/api/auth/login" || pathname === "/api/auth/logout" ||
+    pathname === "/api/app-version" || pathname === "/api/health/db";
   if (!session && !isPublicRoute) {
     if (isApi) return NextResponse.json({ success: false, message: "Please sign in to continue.", data: null }, { status: 401 });
     return NextResponse.redirect(new URL("/login", request.url));

@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import useSWR from "swr";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { LockKeyhole } from "lucide-react";
@@ -13,6 +14,8 @@ import Field, { inputClass, selectClass } from "@/components/common/Field";
 import { STACK_CARD_DUPLICATE_MESSAGE } from "@/lib/duplicateValidation";
 import { isMaterialAssignedToPlant } from "@/lib/materialPlants";
 import { useI18n } from "@/i18n";
+
+type StackCardCategoryOption = { _id: string; name: string };
 
 function nowLocal() {
   const date = new Date();
@@ -29,29 +32,47 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   const options = suppliedOptions || loadedOptions;
   const [values, setValues] = useState({
     plantCode: user.role !== "admin" && user.accessPlants.length === 1 ? user.accessPlants[0] : "",
-    binNo: "", stackCardId: "", materialId: "", category: "", transitType: "", dateTime: nowLocal(),
+    binNo: "", stackCardId: "", materialId: "", categoryId: "", transitType: "", dateTime: nowLocal(),
     qty: "", truckNo: "", documentNo: ""
   });
   const [busy, setBusy] = useState(false);
   const [duplicateError, setDuplicateError] = useState("");
+  const [categoryTouched, setCategoryTouched] = useState(false);
   const submitting = useRef(false);
   const requestId = useRef("");
   const set = (key: keyof typeof values, value: string) => {
     setValues(old => ({
       ...old, [key]: value,
-      ...(key === "plantCode" ? { binNo: "", stackCardId: "", materialId: "", category: "", transitType: "" } : {}),
+      ...(key === "plantCode" ? { binNo: "", stackCardId: "", materialId: "", categoryId: "", transitType: "" } : {}),
       ...(key === "binNo" || key === "stackCardId" ? { transitType: "" } : {}),
       ...(key === "binNo" ? { stackCardId: "" } : {}),
-      ...(key === "materialId" ? { category: "" } : {}),
+      ...(key === "materialId" ? { categoryId: "" } : {}),
       ...(key === "transitType" && value && isInternalTransfer(value) ? { truckNo: "", documentNo: "" } : {})
     }));
-    if (key === "binNo" || key === "materialId" || key === "category") setDuplicateError("");
+    if (key === "plantCode" || key === "materialId") setCategoryTouched(false);
+    if (key === "binNo" || key === "materialId" || key === "categoryId") setDuplicateError("");
   };
   const plants = options?.plants || [];
   const ranges = (options?.bins || []).filter(bin => bin.plantCode === values.plantCode && bin.active !== false);
   const materials = (options?.materials || []).filter(material => isMaterialAssignedToPlant(material, values.plantCode) && material.active !== false);
   const selectedMaterial = materials.find(material => material._id === values.materialId);
   const selectedPlant = plants.find(plant => plant.plantCode === values.plantCode);
+  const categoryOptionsKey = type === "OPENING" && selectedPlant
+    ? `/api/category-master?plant=${encodeURIComponent(selectedPlant._id)}`
+    : null;
+  const {
+    data: categoryOptionsData,
+    error: categoryOptionsError,
+    isLoading: categoryOptionsLoading
+  } = useSWR<StackCardCategoryOption[]>(categoryOptionsKey, fetcher, {
+    revalidateOnMount: true,
+    revalidateIfStale: true,
+    revalidateOnFocus: true,
+    focusThrottleInterval: 0,
+    dedupingInterval: 0
+  });
+  const categoryOptions = categoryOptionsData || [];
+  const selectedCategory = categoryOptions.find(category => category._id === values.categoryId);
   const rangeBins = enumerateBinRanges(ranges);
   const cardBinsKey = type !== "OPENING" && values.plantCode
     ? `/api/stack-cards?view=bins&plantCode=${encodeURIComponent(values.plantCode)}`
@@ -91,6 +112,14 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
     if (plants.length === 1 && !values.plantCode) set("plantCode", plants[0].plantCode);
   }, [plants, values.plantCode]);
   useEffect(() => {
+    if (
+      type === "OPENING" &&
+      values.categoryId &&
+      categoryOptionsData &&
+      !categoryOptionsData.some(category => category._id === values.categoryId)
+    ) set("categoryId", "");
+  }, [type, values.categoryId, categoryOptionsData, selectedPlant?._id]);
+  useEffect(() => {
     if (stackCards.length === 1 && values.stackCardId !== stackCards[0]._id) set("stackCardId", stackCards[0]._id);
     else if (values.stackCardId && !stackCards.some(card => card._id === values.stackCardId)) set("stackCardId", "");
   }, [stackCards, values.stackCardId]);
@@ -111,12 +140,16 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
     setDuplicateError("");
     try {
       if (type === "OPENING") {
-        const checkUrl = `/api/stack-cards?checkDuplicate=true&plantCode=${encodeURIComponent(values.plantCode)}&binNo=${encodeURIComponent(values.binNo)}&materialId=${encodeURIComponent(values.materialId)}&category=${encodeURIComponent(values.category)}`;
+        if (!selectedCategory) {
+          setCategoryTouched(true);
+          return;
+        }
+        const checkUrl = `/api/stack-cards?checkDuplicate=true&plantCode=${encodeURIComponent(values.plantCode)}&binNo=${encodeURIComponent(values.binNo)}&materialId=${encodeURIComponent(values.materialId)}&category=${encodeURIComponent(selectedCategory.name)}`;
         const check = await api(checkUrl, "GET");
         if (check.exists) { setDuplicateError(STACK_CARD_DUPLICATE_MESSAGE); return; }
         const result = await api("/api/inventory/stack-card", "POST", {
           plantCode: values.plantCode, binNo: values.binNo, materialId: values.materialId,
-          category: values.category, openingQty: Number(values.qty),
+          categoryId: selectedCategory._id, openingQty: Number(values.qty),
           openingDateTime: new Date(values.dateTime).toISOString()
         });
         const stackCardId = typeof result.item === "object" && result.item !== null && "_id" in result.item
@@ -148,7 +181,9 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   const movementQuantity = Number(values.qty);
   const hasInvalidMovementQuantity = type !== "OPENING" && Boolean(values.qty) && (!Number.isFinite(movementQuantity) || movementQuantity <= 0);
   const canSave = Boolean(values.plantCode && values.binNo) &&
-    (type === "OPENING" ? Boolean(values.materialId && values.category) : Boolean(selectedCard && !cardsLoading)) &&
+    (type === "OPENING"
+      ? Boolean(values.materialId && !categoryOptionsLoading && !categoryOptionsError && categoryOptions.length)
+      : Boolean(selectedCard && !cardsLoading)) &&
     (type === "OPENING" || (configuredTransitType && Number.isFinite(movementQuantity) && movementQuantity > 0)) &&
     !busy && !(type === "OUTWARD" && Number(values.qty) > available);
   const footer = <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -177,7 +212,36 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
       {type === "OPENING" ? <>
         <Field label="Material" required><select required value={values.materialId} onChange={e => set("materialId", e.target.value)} className={selectClass}><option value="">{t("Select material")}</option>{materials.map(material => <option key={material._id} value={material._id}>{material.materialCode} · {material.materialName}</option>)}</select></Field>
         {selectedMaterial && <div className="grid gap-3 rounded-xl bg-canvas p-3 sm:grid-cols-3"><Info label="Material code" value={selectedMaterial.materialCode}/><Info label="Qty type" value={selectedMaterial.qtyType}/><Info label="Pack weight" value={`${selectedMaterial.packWeight || 0} kg`}/></div>}
-        <Field label="Category" required><select required value={values.category} onChange={e => set("category", e.target.value)} className={selectClass}><option value="">{t("Select category")}</option>{(selectedMaterial?.category || []).map(category => <option key={category}>{category}</option>)}</select></Field>
+        <Field label="Category" required>
+          <select
+            required
+            disabled={!values.plantCode || categoryOptionsLoading || Boolean(categoryOptionsError) || !categoryOptions.length}
+            value={values.categoryId}
+            aria-invalid={categoryTouched && !values.categoryId}
+            onInvalid={() => setCategoryTouched(true)}
+            onChange={event => {
+              set("categoryId", event.target.value);
+              setCategoryTouched(true);
+            }}
+            className={selectClass}
+          >
+            <option value="">
+              {!values.plantCode ? t("Select Plant first")
+                : categoryOptionsLoading ? t("Loading categories…")
+                  : categoryOptionsError ? t("Unable to load categories")
+                    : !categoryOptions.length ? t("No categories available")
+                      : t("Select category")}
+            </option>
+            {categoryOptions.map(category => <option key={category._id} value={category._id}>{category.name}</option>)}
+          </select>
+        </Field>
+        {categoryTouched && !values.categoryId && categoryOptions.length > 0 && <p role="alert" className="-mt-3 text-xs text-red-600">{t("Category is required.")}</p>}
+        {categoryOptionsError && <p role="alert" className="-mt-3 text-xs text-red-600">{categoryOptionsError.message}</p>}
+        {!categoryOptionsLoading && !categoryOptionsError && values.plantCode && !categoryOptions.length &&
+          <p role="status" className="-mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            {t("No category found for this plant. Please add it in Data Master > Category Master.")}{" "}
+            <Link href="/data-master?tab=category" onClick={onClose} className="font-semibold underline">{t("Open Category Master")}</Link>
+          </p>}
         {duplicateError && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{duplicateError}</p>}
       </> : <>
         {values.binNo && <Field label="Material (Category)" required>

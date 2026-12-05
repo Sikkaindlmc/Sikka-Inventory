@@ -1,0 +1,197 @@
+"use client";
+
+import { Capacitor, registerPlugin } from "@capacitor/core";
+import { toast } from "sonner";
+
+type NativeDownloadResult = { uri: string; fileName: string };
+type NativeDownloadQueued = { downloadId: number; fileName: string };
+type SavedDownload = {
+  native: boolean;
+  uri?: string;
+  openUrl?: string;
+  shared?: boolean;
+  fileName: string;
+  mimeType: string;
+};
+type NativeDownloadBridge = {
+  saveFile(options: { data: string; fileName: string; mimeType: string }): Promise<NativeDownloadResult>;
+  downloadUrl(options: { url: string; fileName: string; mimeType: string }): Promise<NativeDownloadQueued>;
+  openAppSettings(): Promise<void>;
+  openFile(options: { uri: string; mimeType: string }): Promise<void>;
+  shareFile(options: { uri: string; mimeType: string; title: string }): Promise<void>;
+  setZoomEnabled(options: { enabled: boolean }): Promise<void>;
+  printCurrentPage(options: { title: string }): Promise<void>;
+};
+
+const NativeDownloads = registerPlugin<NativeDownloadBridge>("SikkaDownloads");
+type WebViewDownload = { url: string; fileName: string; mimeType: string };
+
+export function setNativeZoomEnabled(enabled: boolean) {
+  if (!Capacitor.isNativePlatform()) return;
+  void NativeDownloads.setZoomEnabled({ enabled }).catch(error => console.error("Could not update WebView zoom:", error));
+}
+
+export function printCurrentPage(title: string) {
+  if (Capacitor.isNativePlatform()) return NativeDownloads.printCurrentPage({ title });
+  window.print();
+  return Promise.resolve();
+}
+
+export function usesWebShareForFiles() {
+  const isAppleMobile = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  return isAppleMobile && typeof navigator.share === "function";
+}
+
+async function blobToBase64(blob: Blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const end = Math.min(offset + chunkSize, bytes.length);
+    const codeUnits: number[] = [];
+    for (let index = offset; index < end; index += 1) codeUnits.push(bytes[index]);
+    binary += String.fromCharCode.apply(null, codeUnits);
+  }
+  return btoa(binary);
+}
+
+export async function saveDownload(blob: Blob, fileName: string, mimeType: string): Promise<SavedDownload> {
+  if (Capacitor.isNativePlatform()) {
+    const result = await NativeDownloads.saveFile({ data: await blobToBase64(blob), fileName, mimeType });
+    return { native: true, ...result, mimeType };
+  }
+
+  if (usesWebShareForFiles()) {
+    const file = new File([blob], fileName, { type: mimeType });
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: fileName });
+        return { native: false, shared: true, fileName, mimeType };
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          return { native: false, shared: true, fileName, mimeType };
+        }
+        throw error;
+      }
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
+  return { native: false, fileName, mimeType, openUrl: url };
+}
+
+export function notifyNativeDownload(file: SavedDownload, label: string) {
+  if (file.shared) return;
+  if (!file.native) {
+    toast.success(`${label} saved in Downloads: ${file.fileName}`, {
+      action: file.openUrl
+        ? { label: "Open", onClick: () => window.open(file.openUrl, "_blank", "noopener,noreferrer") }
+        : undefined
+    });
+    return;
+  }
+  if (!file.uri) return;
+  const perform = (action: "openFile" | "shareFile") => {
+    const request = action === "openFile"
+      ? NativeDownloads.openFile({ uri: file.uri!, mimeType: file.mimeType })
+      : NativeDownloads.shareFile({ uri: file.uri!, mimeType: file.mimeType, title: file.fileName });
+    void request.catch(error => toast.error(error instanceof Error ? error.message : "The downloaded file could not be opened."));
+  };
+  toast.success(`${label} saved in Downloads: ${file.fileName}`, {
+    action: { label: "Open", onClick: () => perform("openFile") },
+    cancel: { label: "Share", onClick: () => perform("shareFile") }
+  });
+}
+
+function filenameFromResponse(response: Response, fallback: string) {
+  const disposition = response.headers.get("content-disposition");
+  const encoded = disposition?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  const plain = disposition?.match(/filename="?([^";]+)"?/i)?.[1];
+  const candidate = encoded ? decodeURIComponent(encoded) : plain;
+  return candidate?.replace(/[\\/:*?"<>|]/g, "_") || fallback;
+}
+
+function showDownloadError(error: unknown) {
+  const message = error instanceof Error ? error.message : "The file could not be downloaded.";
+  const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+  if (code === "STORAGE_PERMISSION_DENIED" || message.includes("STORAGE_PERMISSION_DENIED")) {
+    toast.error(message, {
+      action: {
+        label: "Open Settings",
+        onClick: () => {
+          void NativeDownloads.openAppSettings().catch(settingsError => {
+            toast.error(settingsError instanceof Error ? settingsError.message : "Unable to open app settings.");
+          });
+        }
+      }
+    });
+    return;
+  }
+  toast.error(message);
+}
+
+async function handleWebViewDownload(download: WebViewDownload) {
+  const url = new URL(download.url, window.location.href);
+  if (!["https:", "blob:", "data:"].includes(url.protocol)) {
+    throw new Error("Only HTTPS downloads are allowed.");
+  }
+
+  if (url.protocol === "blob:" || url.protocol === "data:" || url.origin === window.location.origin) {
+    const response = await fetch(url.href, { credentials: "include" });
+    if (!response.ok) throw new Error(`The download failed with HTTP ${response.status}.`);
+    const blob = await response.blob();
+    const fileName = filenameFromResponse(response, download.fileName);
+    const mimeType = response.headers.get("content-type")?.split(";")[0] || download.mimeType || blob.type || "application/octet-stream";
+    const saved = await saveDownload(blob, fileName, mimeType);
+    notifyNativeDownload(saved, fileName.toLowerCase().endsWith(".pdf") ? "Stack Card" : "Report");
+    return;
+  }
+
+  const queued = await NativeDownloads.downloadUrl({
+    url: url.href,
+    fileName: download.fileName,
+    mimeType: download.mimeType || "application/octet-stream"
+  });
+  toast.message(`Download started: ${queued.fileName}. Android will show a notification when it is ready.`);
+}
+
+export function installNativeDownloadHandling() {
+  if (!Capacitor.isNativePlatform()) return () => undefined;
+
+  const onNativeDownload = (event: Event) => {
+    const download = (event as CustomEvent<WebViewDownload>).detail;
+    if (!download?.url || !download.fileName) {
+      toast.error("The download link is invalid.");
+      return;
+    }
+    void handleWebViewDownload(download).catch(showDownloadError);
+  };
+  const onDownloadLinkClick = (event: MouseEvent) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const anchor = target.closest<HTMLAnchorElement>("a[download]");
+    if (!anchor || !/^(?:blob:|data:)/i.test(anchor.href)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void handleWebViewDownload({
+      url: anchor.href,
+      fileName: anchor.download || "Sikka-Inventory-Download",
+      mimeType: anchor.type || "application/octet-stream"
+    }).catch(showDownloadError);
+  };
+
+  window.addEventListener("sikka-native-download", onNativeDownload);
+  document.addEventListener("click", onDownloadLinkClick, true);
+  return () => {
+    window.removeEventListener("sikka-native-download", onNativeDownload);
+    document.removeEventListener("click", onDownloadLinkClick, true);
+  };
+}

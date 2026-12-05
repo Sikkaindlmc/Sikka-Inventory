@@ -11,6 +11,7 @@ import { parseBinCode } from "@/lib/binCode";
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter, materialPlantsFilter } from "@/lib/materialPlants";
 import { buildStackCardCategoryBalances, categoryNamesMatch } from "@/lib/stackCardCategoryStock";
+import { uniquePlantCategoryOptions } from "@/lib/plantCategoryOptions";
 
 async function getHandler(request: Request) {
   try {
@@ -53,7 +54,17 @@ async function getHandler(request: Request) {
         BinRange.find({ ...filter, active: true }).sort({ prefix: 1, fromSequence: 1 }).lean(),
         Material.find(materialFilter).sort({ materialName: 1 }).lean()
       ]);
-      return NextResponse.json({ plants, bins, materials });
+      const categoryRecords = plants.length
+        ? await CategoryMaster.find({ plantId: { $in: plants.map(plant => plant._id) }, status: "Active" })
+          .select("_id plantId categoryName normalizedCategoryName status")
+          .sort({ categoryName: 1, _id: 1 })
+          .lean()
+        : [];
+      const categories = plants.flatMap(plant =>
+        uniquePlantCategoryOptions(categoryRecords.filter(category => String(category.plantId) === String(plant._id)))
+          .map(category => ({ ...category, plantId: String(plant._id), plantCode: plant.plantCode }))
+      );
+      return NextResponse.json({ plants, bins, materials, categories }, { headers: { "Cache-Control": "no-store, max-age=0" } });
     }
 
     await requireUser(view === "detail" ? "dashboard" : "reports");
