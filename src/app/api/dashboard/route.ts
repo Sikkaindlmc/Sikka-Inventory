@@ -6,10 +6,11 @@ import { CategoryMaster, Material, Plant, StackCard, Transaction } from "@/lib/m
 import { endOfLocalDay } from "@/lib/date";
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantCodes, materialPlantFilter, materialPlantsFilter } from "@/lib/materialPlants";
-import { weightMT } from "@/lib/weightCalc";
+import { aggregateWeightMT, stockBalanceAccumulators } from "@/lib/stockAggregation";
 import { normalizeDuplicateValue } from "@/lib/duplicateValidation";
 import { buildPlantCategoryBalances } from "@/lib/dashboardCategories";
 import { buildStackCardCategoryBalances, standardCategoryBucket } from "@/lib/stackCardCategoryStock";
+import { aggregateDashboardProductRows } from "@/lib/dashboardStockRows";
 
 async function getHandler(request: Request) {
   try {
@@ -46,7 +47,7 @@ async function getHandler(request: Request) {
             stackCardId: { $ifNull: ["$stackCardId", null] },
             plantCode: "$plantCode", binNo: "$binNo", materialId: "$materialId", category: "$category"
           },
-          balance: { $sum: { $cond: [{ $in: ["$type", ["OPENING", "INWARD"]] }, "$qty", { $multiply: ["$qty", -1] }] } }
+          ...stockBalanceAccumulators()
         } }
       ]),
       CategoryMaster.find({ plantId: { $in: plantIds } })
@@ -61,43 +62,42 @@ async function getHandler(request: Request) {
     const cardBalances = buildStackCardCategoryBalances(cards, transactionGroups, categories);
     const materialsById = new Map(materials.map(material => [String(material._id), material]));
     const assignedKeys = new Set(assignedPlants.map(({ material, plantCode: code }) => `${code}:${material._id}`));
-    const rowBalances = new Map<string, { total: number; categories: Record<string, number> }>();
+    const rowBalances = new Map<string, { good: number; damage: number; weightMT: number }>();
     for (const stock of cardBalances) {
       const materialId = String(stock.card.materialId);
       const key = `${stock.card.plantCode}:${materialId}`;
       const material = materialsById.get(materialId);
       if (!material || !assignedKeys.has(key)) continue;
-      const current = rowBalances.get(key) || { total: 0, categories: {} };
-      current.total += stock.balance;
-      current.categories[stock.categoryName] = (current.categories[stock.categoryName] || 0) + stock.balance;
+      const bucket = standardCategoryBucket(stock.categoryName);
+      if (bucket !== "good" && bucket !== "damage") continue;
+      const current = rowBalances.get(key) || { good: 0, damage: 0, weightMT: 0 };
+      current[bucket] += stock.balance;
+      current.weightMT += aggregateWeightMT(stock.weightBalanceQty, stock.explicitWeightKg, material.qtyType, material.packWeight);
       rowBalances.set(key, current);
     }
 
     const allRows = assignedPlants.map(({ material, plantCode: materialPlantCode }) => {
-      const stock = rowBalances.get(`${materialPlantCode}:${material._id}`) || { total: 0, categories: {} };
-      let good = 0;
-      let damage = 0;
-      let rejection = 0;
-      for (const [categoryName, quantity] of Object.entries(stock.categories)) {
-        const bucket = standardCategoryBucket(categoryName);
-        if (bucket === "good") good += quantity;
-        if (bucket === "damage") damage += quantity;
-        if (bucket === "rejection") rejection += quantity;
-      }
+      const stock = rowBalances.get(`${materialPlantCode}:${material._id}`) || { good: 0, damage: 0, weightMT: 0 };
       return {
-        plantCode: materialPlantCode, materialId: String(material._id), materialCode: material.materialCode,
-        materialName: material.materialName, qtyType: material.qtyType, good, damage, rejection,
-        total: stock.total, weightMT: weightMT(stock.total, material.qtyType, material.packWeight), categories: stock.categories
+        plantCode: materialPlantCode,
+        materialId: String(material._id),
+        materialIds: [String(material._id)],
+        materialCode: material.materialCode,
+        materialName: material.materialName,
+        qtyType: material.qtyType,
+        good: stock.good,
+        damage: stock.damage,
+        total: stock.good + stock.damage,
+        weightMT: stock.weightMT
       };
     });
-    const rows = allRows.filter(row => row.total > 0);
+    const rows = aggregateDashboardProductRows(allRows).filter(row => row.total > 0);
     const totals = rows.reduce((total, row) => ({
       good: total.good + row.good,
       damage: total.damage + row.damage,
-      rejection: total.rejection + row.rejection,
       total: total.total + row.total,
       weightMT: total.weightMT + row.weightMT
-    }), { good: 0, damage: 0, rejection: 0, total: 0, weightMT: 0 });
+    }), { good: 0, damage: 0, total: 0, weightMT: 0 });
 
     const categoriesByPlant = new Map<string, string[]>();
     for (const category of categories) {
@@ -116,7 +116,8 @@ async function getHandler(request: Request) {
       if (!material || !assignedKeys.has(`${stock.card.plantCode}:${material._id}`)) continue;
       const plantKey = normalizeDuplicateValue(stock.card.plantCode);
       plantBalance.set(plantKey, (plantBalance.get(plantKey) || 0) + stock.balance);
-      plantWeight.set(plantKey, (plantWeight.get(plantKey) || 0) + weightMT(stock.balance, material.qtyType, material.packWeight));
+      plantWeight.set(plantKey, (plantWeight.get(plantKey) || 0) +
+        aggregateWeightMT(stock.weightBalanceQty, stock.explicitWeightKg, material.qtyType, material.packWeight));
       const categoryName = stock.categoryName;
       const categoryKey = normalizeDuplicateValue(categoryName);
       const quantities = categoryQuantitiesByPlant.get(plantKey) || new Map<string, number>();

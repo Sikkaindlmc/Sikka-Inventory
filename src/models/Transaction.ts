@@ -2,7 +2,11 @@ import mongoose, { Model, Schema } from "mongoose";
 export type TransactionRecord = {
   type: "OPENING" | "INWARD" | "OUTWARD"; stackCardId: mongoose.Types.ObjectId; plantCode: string; binNo: string;
   binPrefix: string; binSequence: number; materialId: mongoose.Types.ObjectId;
-  category: string; qty: number; transitType?: string; truckNo: string; documentNo: string; remarks: string; dateTime: Date;
+  category: string; qty: number; balanceQtyDelta?: number; weightKg?: number;
+  shortageKg?: number; transferOutwardId?: mongoose.Types.ObjectId;
+  transferDestinationStackCardId?: mongoose.Types.ObjectId;
+  transferInitialAllocations?: { stackCardId: mongoose.Types.ObjectId; qty: number }[];
+  transitType?: string; truckNo: string; documentNo: string; remarks: string; dateTime: Date;
   createdBy: { userId: mongoose.Types.ObjectId; fullName: string }; createdAt: Date;
   isDeleted: boolean; deletedBy?: { id: mongoose.Types.ObjectId; fullName: string }; deletedAt?: Date;
   deleteReason?: string; editedBy?: { id: mongoose.Types.ObjectId; fullName: string }; editedAt?: Date;
@@ -23,6 +27,18 @@ const schema = new Schema<TransactionRecord>({
   binSequence: { type: Number, required: true, min: 0 },
   materialId: { type: Schema.Types.ObjectId, ref: "Material", required: true },
   category: { type: String, required: true }, qty: { type: Number, required: true, min: 0 },
+  balanceQtyDelta: { type: Number, min: 0 },
+  weightKg: { type: Number, min: 0 },
+  shortageKg: { type: Number, min: 0 },
+  transferOutwardId: { type: Schema.Types.ObjectId, ref: "Transaction", index: true },
+  transferDestinationStackCardId: { type: Schema.Types.ObjectId, ref: "StackCard", index: true },
+  transferInitialAllocations: {
+    type: [{
+      stackCardId: { type: Schema.Types.ObjectId, ref: "StackCard", required: true },
+      qty: { type: Number, required: true, min: 0 }
+    }],
+    default: undefined
+  },
   transitType: { type: String, trim: true },
   truckNo: { type: String, default: "" }, documentNo: { type: String, default: "" },
   remarks: { type: String, default: "" },
@@ -41,6 +57,7 @@ schema.index({ plantCode: 1 });
 schema.index({ binNo: 1 });
 schema.index({ materialId: 1 });
 schema.index({ dateTime: 1 });
+schema.index({ transferOutwardId: 1, type: 1, isDeleted: 1 });
 export const Transaction: Model<TransactionRecord> = (mongoose.models.Transaction as Model<TransactionRecord> | undefined) || mongoose.model<TransactionRecord>("Transaction", schema);
 const lockSchema = new Schema({ _id: { type: String }, version: { type: Number, default: 0 } }, { versionKey: false, collection: "stock_locks" });
 type StockLockRecord = { _id: string; version: number };

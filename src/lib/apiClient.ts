@@ -13,10 +13,13 @@ export function isUnauthorizedError(error: unknown): error is ApiRequestError {
   return error instanceof ApiRequestError && error.status === 401;
 }
 
-function friendlyFailure(status: number) {
+function friendlyFailure(status: number, statusText = "") {
   if (status === 401) return "Your session has expired. Please sign in again.";
   if (status === 403) return "You do not have permission to do that.";
-  if (status === 503) return "Server not reachable. Please try again later.";
+  if (status === 503) {
+    const detail = statusText ? ` (${statusText})` : "";
+    return `Server returned HTTP 503${detail} without a readable error message.`;
+  }
   if (status >= 500) return "Server error. Please try again.";
   return "Please check your information and try again.";
 }
@@ -34,7 +37,7 @@ export async function apiRequest<T = unknown>(url: string, init?: RequestInit): 
     const text = await response.text();
     payload = text ? JSON.parse(text) : null;
   } catch {
-    const message = friendlyFailure(response.status);
+    const message = friendlyFailure(response.status, response.statusText);
     throw new ApiRequestError(translateForCurrentLanguage(message), response.status);
   }
 
@@ -43,19 +46,17 @@ export async function apiRequest<T = unknown>(url: string, init?: RequestInit): 
     : null;
   if (envelope) {
     if (!response.ok || !envelope.success) {
-      const translatedMessage = translateForCurrentLanguage(envelope.message);
-      if (translatedMessage !== envelope.message) throw new ApiRequestError(translatedMessage, response.status);
-      const translated = envelope.code ? translateForCurrentLanguage(envelope.code) : "";
-      throw new ApiRequestError(translated && translated !== envelope.code
-        ? translated
-        : envelope.message || friendlyFailure(response.status), response.status);
+      const message = envelope.message ||
+        (envelope.code ? translateForCurrentLanguage(envelope.code) : friendlyFailure(response.status));
+      throw new ApiRequestError(translateForCurrentLanguage(message), response.status);
     }
     return envelope.data as T;
   }
 
   if (!response.ok) {
-    const legacy = payload && typeof payload === "object" && "error" in payload
-      ? String(payload.error)
+    const object = payload && typeof payload === "object" ? payload as Record<string, unknown> : null;
+    const legacy = typeof object?.message === "string" ? object.message
+      : typeof object?.error === "string" ? object.error
       : friendlyFailure(response.status);
     throw new ApiRequestError(translateForCurrentLanguage(legacy), response.status);
   }

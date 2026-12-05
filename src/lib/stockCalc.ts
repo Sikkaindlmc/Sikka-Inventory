@@ -1,10 +1,21 @@
-export type StockMovement = { _id: unknown; type: "OPENING" | "INWARD" | "OUTWARD"; qty: number; dateTime: Date | string; isDeleted?: boolean };
+export type StockMovement = {
+  _id: unknown;
+  type: "OPENING" | "INWARD" | "OUTWARD";
+  qty: number;
+  balanceQtyDelta?: number;
+  weightKg?: number;
+  dateTime: Date | string;
+  isDeleted?: boolean;
+};
 export function movementSign(type: StockMovement["type"]) { return type === "OUTWARD" ? -1 : 1; }
+export function movementQuantity(transaction: StockMovement) {
+  return transaction.balanceQtyDelta ?? transaction.qty;
+}
 export function calculateRunningBalance<T extends StockMovement>(transactions: T[], openingBalance = 0) {
   let balance = openingBalance;
   return [...transactions].sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime() || String(a._id).localeCompare(String(b._id)))
     .map(transaction => {
-      if (!transaction.isDeleted) balance += transaction.qty * movementSign(transaction.type);
+      if (!transaction.isDeleted) balance += movementQuantity(transaction) * movementSign(transaction.type);
       return { ...transaction, balance };
     });
 }
@@ -14,22 +25,83 @@ export function negativeBalanceDate(transactions: StockMovement[], openingBalanc
     new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime() || String(a._id).localeCompare(String(b._id))
   );
   for (const transaction of ordered) {
-    balance += transaction.qty * movementSign(transaction.type);
+    balance += movementQuantity(transaction) * movementSign(transaction.type);
     if (balance < 0) return transaction.dateTime;
   }
   return null;
 }
+
+export function negativeWeightDate(
+  transactions: StockMovement[],
+  qtyType: string,
+  packWeightKg: number,
+  openingBalanceKg = 0
+) {
+  let balanceKg = openingBalanceKg;
+  const ordered = [...transactions].filter(transaction => !transaction.isDeleted).sort((a, b) =>
+    new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime() || String(a._id).localeCompare(String(b._id))
+  );
+  for (const transaction of ordered) {
+    const weightKg = transaction.weightKg ?? quantityWeightKg(transaction.qty, qtyType, packWeightKg);
+    balanceKg += weightKg * movementSign(transaction.type);
+    if (balanceKg < -1e-8) return transaction.dateTime;
+  }
+  return null;
+}
+
 export function checkOutwardTimeline(openingBalance: number, timeline: StockMovement[], candidateId: unknown) {
   let balance = openingBalance;
   for (const transaction of timeline) {
-    balance += transaction.qty * movementSign(transaction.type);
+    balance += movementQuantity(transaction) * movementSign(transaction.type);
     if (balance < 0) {
-      if (String(transaction._id) === String(candidateId)) throw new Error(`Outward quantity exceeds available stock (${balance + transaction.qty}).`);
+      if (String(transaction._id) === String(candidateId)) throw new Error(`Outward quantity exceeds available stock (${balance + movementQuantity(transaction)}).`);
       throw new Error("This back-dated outward would make a later stock balance negative.");
     }
   }
   return balance;
 }
+
+export function checkOutwardWeightTimeline(
+  openingBalanceKg: number,
+  timeline: StockMovement[],
+  candidateId: unknown,
+  qtyType: string,
+  packWeightKg: number
+) {
+  let balanceKg = openingBalanceKg;
+  for (const transaction of timeline) {
+    const weightKg = transaction.weightKg ?? quantityWeightKg(transaction.qty, qtyType, packWeightKg);
+    balanceKg += weightKg * movementSign(transaction.type);
+    if (balanceKg < -1e-8) {
+      if (String(transaction._id) === String(candidateId)) throw new Error("Outward weight exceeds available stock.");
+      throw new Error("This back-dated outward would make a later stock weight negative.");
+    }
+  }
+  return balanceKg;
+}
+
+export function quantityWeightKg(quantity: number, qtyType: string, packWeightKg: number) {
+  return qtyType === "MT" ? quantity * 1000 : quantity * packWeightKg;
+}
+
+export function calculateRunningWeight<T extends StockMovement>(
+  transactions: T[],
+  qtyType: string,
+  packWeightKg: number,
+  openingBalanceKg = 0
+) {
+  let balanceKg = openingBalanceKg;
+  return [...transactions]
+    .sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime() || String(a._id).localeCompare(String(b._id)))
+    .map(transaction => {
+      if (!transaction.isDeleted) {
+        const weight = transaction.weightKg ?? quantityWeightKg(transaction.qty, qtyType, packWeightKg);
+        balanceKg += weight * movementSign(transaction.type);
+      }
+      return { ...transaction, balanceWeight: balanceKg / 1000 };
+    });
+}
+
 export function categoryTotals(values: Record<string, number>) {
   const good = values.Good || 0;
   const damage = values.Damage || 0;

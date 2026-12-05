@@ -29,11 +29,15 @@ export type TransactionBalanceGroup = {
     category: string;
   };
   balance: number;
+  weightBalanceQty?: number;
+  explicitWeightKg?: number;
 };
 
 export type StackCardCategoryBalance<TCard extends StackCardReference> = {
   card: TCard;
   balance: number;
+  weightBalanceQty: number;
+  explicitWeightKg: number;
   hasTransactions: boolean;
   categoryId: string | null;
   categoryName: string;
@@ -108,7 +112,12 @@ export function buildStackCardCategoryBalances<TCard extends StackCardReference>
   transactionGroups: TransactionBalanceGroup[],
   categories: CategoryMasterReference[]
 ): StackCardCategoryBalance<TCard>[] {
-  const balancesByCard = new Map<string, { balance: number; hasTransactions: boolean }>();
+  const balancesByCard = new Map<string, {
+    balance: number;
+    weightBalanceQty: number;
+    explicitWeightKg: number;
+    hasTransactions: boolean;
+  }>();
   const cardIdsByIdentity = new Map(cards.map(card => [
     stackCardCategoryIdentity(card),
     String(card._id)
@@ -118,8 +127,12 @@ export function buildStackCardCategoryBalances<TCard extends StackCardReference>
     const linkedCardId = group._id.stackCardId == null ? "" : String(group._id.stackCardId);
     const cardId = linkedCardId || cardIdsByIdentity.get(stackCardCategoryIdentity(group._id));
     if (!cardId) continue;
-    const current = balancesByCard.get(cardId) || { balance: 0, hasTransactions: false };
+    const current = balancesByCard.get(cardId) || {
+      balance: 0, weightBalanceQty: 0, explicitWeightKg: 0, hasTransactions: false
+    };
     current.balance += group.balance;
+    current.weightBalanceQty += group.weightBalanceQty || 0;
+    current.explicitWeightKg += group.explicitWeightKg || 0;
     current.hasTransactions = true;
     balancesByCard.set(cardId, current);
   }
@@ -145,6 +158,8 @@ export function buildStackCardCategoryBalances<TCard extends StackCardReference>
     return {
       card,
       balance: stock?.balance || 0,
+      weightBalanceQty: stock?.weightBalanceQty || 0,
+      explicitWeightKg: stock?.explicitWeightKg || 0,
       hasTransactions: stock?.hasTransactions || false,
       categoryId: matched ? String(matched._id) : null,
       categoryName

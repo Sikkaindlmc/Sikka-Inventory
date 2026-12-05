@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { apiRequest, isUnauthorizedError } from "../src/lib/apiClient";
 import { apiErrorResponse } from "../src/lib/apiResponse";
+import { isMongoConnectionFailure, safeDatabaseErrorMessage } from "../src/lib/db";
 import { translate } from "../src/i18n";
 
 test("Hindi translations preserve interpolation values", () => {
@@ -16,6 +17,12 @@ test("API client turns non-JSON and API error responses into friendly messages",
     await assert.rejects(apiRequest("/api/auth/login"), error => {
       assert.equal((error as Error).message, "Server error. Please try again.");
       assert.equal(isUnauthorizedError(error), false);
+      return true;
+    });
+
+    globalThis.fetch = async () => new Response("", { status: 503, statusText: "Service Unavailable" });
+    await assert.rejects(apiRequest("/api/inventory/outward"), error => {
+      assert.equal((error as Error).message, "Server returned HTTP 503 without a readable error message.");
       return true;
     });
 
@@ -38,6 +45,25 @@ test("API client turns non-JSON and API error responses into friendly messages",
     await assert.rejects(apiRequest("/api/auth/login"), error => {
       assert.equal((error as Error).message, "Server not reachable. Please try again later.");
       assert.equal(isUnauthorizedError(error), false);
+      return true;
+    });
+
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      success: false,
+      message: "MongoDB Atlas connection timed out. Check Atlas Network Access and cluster availability.",
+      data: null,
+      code: "SERVICE_UNAVAILABLE"
+    }), { status: 503, headers: { "Content-Type": "application/json" } });
+    await assert.rejects(apiRequest("/api/inventory/outward"), error => {
+      assert.equal((error as Error).message, "MongoDB Atlas connection timed out. Check Atlas Network Access and cluster availability.");
+      return true;
+    });
+
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      message: "MongoDB Atlas connection timed out. Check Atlas Network Access and cluster availability."
+    }), { status: 503, headers: { "Content-Type": "application/json" } });
+    await assert.rejects(apiRequest("/api/inventory/outward"), error => {
+      assert.equal((error as Error).message, "MongoDB Atlas connection timed out. Check Atlas Network Access and cluster availability.");
       return true;
     });
   } finally {
@@ -74,4 +100,79 @@ test("duplicate Transit Type errors return HTTP 409 with a clear message", async
   const body = await response.json();
   assert.equal(body.code, "DUPLICATE_RECORD");
   assert.equal(body.message, "This Transit Type already exists for the selected Plant, Material and Inventory Type.");
+});
+
+test("database connection errors preserve their safe diagnostic in the API response", async () => {
+  const error = new Error("MongoDB Atlas connection timed out. Check Atlas Network Access and cluster availability.");
+  error.name = "DatabaseConnectionError";
+  const response = apiErrorResponse(error);
+  assert.equal(response.status, 503);
+  const body = await response.json();
+  assert.equal(body.message, error.message);
+});
+
+test("MongoDB connection diagnostics classify nested Atlas errors accurately", () => {
+  const ipRejected = Object.assign(new Error("IP address is not allowed to access this cluster."), { code: 8000 });
+  const selectionFailure = Object.assign(new Error("Server selection timed out."), {
+    name: "MongoServerSelectionError",
+    reason: { servers: new Map([["atlas", { error: ipRejected }]]) }
+  });
+  assert.match(safeDatabaseErrorMessage(selectionFailure), /rejected this server IP/i);
+
+  const authRejected = Object.assign(new Error("Authentication failed."), { code: 18 });
+  const authSelectionFailure = Object.assign(new Error("Server selection timed out."), {
+    name: "MongoServerSelectionError",
+    cause: authRejected
+  });
+  assert.match(safeDatabaseErrorMessage(authSelectionFailure), /authentication failed/i);
+
+  const networkTimeout = Object.assign(new Error("connection timed out"), { name: "MongoNetworkTimeoutError" });
+  assert.match(safeDatabaseErrorMessage(networkTimeout), /connection timed out/i);
+});
+
+test("nested MongoDB transaction failures preserve their diagnostic API response", async () => {
+  const originalError = console.error;
+  try {
+    console.error = () => undefined;
+    const networkTimeout = Object.assign(new Error("connection timed out"), { name: "MongoNetworkTimeoutError" });
+    const transactionFailure = Object.assign(new Error("Transaction failed."), { cause: networkTimeout });
+    const response = apiErrorResponse(transactionFailure);
+    assert.equal(response.status, 503);
+    const body = await response.json();
+    assert.match(body.message, /connection timed out/i);
+  } finally {
+    console.error = originalError;
+  }
+});
+
+test("Mongoose operation errors are not mislabeled as MongoDB connection failures", async () => {
+  const originalError = console.error;
+  try {
+    console.error = () => undefined;
+    const error = Object.assign(
+      new Error("Cannot call `create()` with a session and multiple documents unless `ordered: true` is set"),
+      { name: "MongooseError" }
+    );
+    assert.equal(isMongoConnectionFailure(error), false);
+    const response = apiErrorResponse(error);
+    assert.equal(response.status, 500);
+    const body = await response.json();
+    assert.equal(body.code, "SERVER_ERROR");
+  } finally {
+    console.error = originalError;
+  }
+});
+
+test("missing MongoDB database configuration is reported as a server configuration error", async () => {
+  const originalError = console.error;
+  try {
+    console.error = () => undefined;
+    const response = apiErrorResponse(new Error("MONGODB_DB is not set in .env.local."));
+    assert.equal(response.status, 500);
+    const body = await response.json();
+    assert.equal(body.code, "SERVER_ERROR");
+    assert.match(body.message, /MONGODB_DB/);
+  } finally {
+    console.error = originalError;
+  }
 });

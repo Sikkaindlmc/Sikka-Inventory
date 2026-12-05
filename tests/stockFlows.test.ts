@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateRunningBalance, categoryTotals, checkOutwardTimeline, negativeBalanceDate } from "../src/lib/stockCalc";
+import { calculateRunningBalance, calculateRunningWeight, categoryTotals, checkOutwardTimeline, negativeBalanceDate } from "../src/lib/stockCalc";
+import { allocateTransferWeight, calculateBinTransfer, validateBinTransferAllocations } from "../src/lib/binTransfer";
 import { convertQuantity, weightMT } from "../src/lib/weightCalc";
 import { parsePackWeightKg } from "../src/lib/packWeight";
 import { isMaterialAssignedToPlant, materialPlantCodes } from "../src/lib/materialPlants";
 import { enumerateBinRanges, parseBinCode, parseBinRange } from "../src/lib/binCode";
 import { hasAnyCategoryMasterPermission, hasCategoryMasterPermission, hasPageAccess, hasPlantAccess } from "../src/lib/permissions";
 import { buildPlantCategoryBalances } from "../src/lib/dashboardCategories";
+import { aggregateDashboardProductRows } from "../src/lib/dashboardStockRows";
+import { createExcelWorkbook } from "../src/lib/excel";
 import { buildStackCardCategoryBalances, categoryNameVariants, categoryNamesMatch, findCategoryMasterMatch } from "../src/lib/stackCardCategoryStock";
 import { uniquePlantCategoryOptions } from "../src/lib/plantCategoryOptions";
 import { groupTransitTypeRecords, transitTypeGroupMatchesSearch } from "../src/lib/transitTypeGroups";
@@ -83,6 +86,31 @@ test("Stack Card HTML and PDF share row values, weights, dates and deleted entri
   assert.equal(displayRows[0].date, "01-Apr-2026");
   assert.equal(displayRows[1].transitType, "STO");
   assert.equal(displayRows[2].tx.isDeleted, true);
+});
+
+test("Stack Card ledger rows show BIN transfer endpoints, shortage and physical weight balances", () => {
+  const rows: Tx[] = [
+    {
+      _id: "out", type: "OUTWARD", qty: 5, balanceQtyDelta: 6, balance: 14, balanceWeight: 0.83,
+      weightKg: 170, shortageKg: 80, dateTime: "2026-04-02T10:00:00Z",
+      transitType: "BIN to BIN Move", documentNo: "TO BIN - B02 (5)", truckNo: "LOSS - 80 KG",
+      createdBy: { fullName: "Supervisor" }
+    } as Tx,
+    {
+      _id: "in", type: "INWARD", qty: 5, balance: 5, balanceWeight: 0.17,
+      weightKg: 170, dateTime: "2026-04-02T10:00:00Z",
+      transitType: "BIN to BIN Move", documentNo: "FROM BIN - B01", truckNo: "",
+      createdBy: { fullName: "Supervisor" }
+    } as Tx
+  ];
+  const displayRows = buildStackCardDisplayRows(rows, "Bag", 50);
+  assert.match(displayRows[0].transitType, /TO BIN - B02/);
+  assert.equal(displayRows[0].outward, "5");
+  assert.equal(displayRows[0].balance, "14");
+  assert.equal(displayRows[0].weightMT, "0.83");
+  assert.equal(displayRows[0].tx.truckNo, "LOSS - 80 KG");
+  assert.match(displayRows[1].transitType, /FROM BIN - B01/);
+  assert.equal(displayRows[1].weightMT, "0.17");
 });
 
 test("inward and outward movement validation accepts configured transit names and positive quantities", () => {
@@ -235,6 +263,51 @@ test("an outward quantity equal to balance is allowed and a larger quantity is r
   );
 });
 
+test("BIN transfer shortage preserves the clarified bag and physical-weight balances", () => {
+  const first = calculateBinTransfer(5, 30, "Bag", 50);
+  const second = calculateBinTransfer(5, 80, "Bag", 50);
+  const belowPackThreshold = calculateBinTransfer(5, 49.99999999, "Bag", 50);
+  const exactPackThreshold = calculateBinTransfer(5, 50, "Bag", 50);
+  assert.deepEqual(first, { grossWeightKg: 250, netWeightKg: 220, balanceQtyDelta: 5 });
+  assert.deepEqual(second, { grossWeightKg: 250, netWeightKg: 170, balanceQtyDelta: 6 });
+  assert.equal(belowPackThreshold.balanceQtyDelta, 5);
+  assert.equal(exactPackThreshold.balanceQtyDelta, 6);
+  assert.throws(() => calculateBinTransfer(5, 251, "Bag", 50), /cannot exceed the gross weight/);
+  const rows = calculateRunningWeight([
+    { _id: "open", type: "OPENING", qty: 20, dateTime: "2026-04-01T10:00:00Z" },
+    { _id: "move", type: "OUTWARD", qty: 5, balanceQtyDelta: second.balanceQtyDelta, weightKg: second.netWeightKg, dateTime: "2026-04-02T10:00:00Z" }
+  ], "Bag", 50);
+  assert.equal(rows.at(-1)?.balanceWeight, 0.83);
+  assert.equal(calculateRunningBalance([
+    { _id: "open", type: "OPENING", qty: 20, dateTime: "2026-04-01T10:00:00Z" },
+    { _id: "move", type: "OUTWARD", qty: 5, balanceQtyDelta: second.balanceQtyDelta, dateTime: "2026-04-02T10:00:00Z" }
+  ]).at(-1)?.balance, 14);
+});
+
+test("BIN transfer allocations are unique and must sum to the gross Outward quantity", () => {
+  assert.equal(validateBinTransferAllocations(20, [
+    { destinationStackCardId: "B02", qty: 8 },
+    { destinationStackCardId: "B03", qty: 7 },
+    { destinationStackCardId: "B04", qty: 5 }
+  ]), 20);
+  assert.throws(() => validateBinTransferAllocations(20, [
+    { destinationStackCardId: "B02", qty: 8 },
+    { destinationStackCardId: "B02", qty: 12 }
+  ]), /only once/);
+  assert.throws(() => validateBinTransferAllocations(20, [
+    { destinationStackCardId: "B02", qty: 8 }
+  ]), /exactly match/);
+});
+
+test("BIN transfer shortage weight is allocated proportionally without rounding loss", () => {
+  const allocations = allocateTransferWeight(220, 5, [
+    { destinationStackCardId: "B02", qty: 2 },
+    { destinationStackCardId: "B03", qty: 3 }
+  ]);
+  assert.deepEqual(allocations.map(item => item.weightKg), [88, 132]);
+  assert.equal(allocations.reduce((sum, item) => sum + item.weightKg, 0), 220);
+});
+
 test("duplicate keys normalize spaces and case and require all three values to match", () => {
   const original = stackCardDuplicateFields(" BIN-001 ", "MAT-100", " Raw Material ");
   assert.deepEqual(original, stackCardDuplicateFields("bin-001", " mat-100 ", "raw material"));
@@ -260,6 +333,29 @@ test("rejects a back-dated outward that would make a later movement negative", (
 
 test("dashboard category totals include configured non-default categories", () => {
   assert.deepEqual(categoryTotals({ Good: 12, Damage: 3, Rejection: 1, Scrap: 4 }), { good: 12, damage: 3, rejection: 1, total: 16 });
+});
+
+test("dashboard Stock Report groups duplicate product codes within a plant and keeps plants separate", () => {
+  const rows = aggregateDashboardProductRows([
+    { plantCode: "ID20", materialId: "m1", materialIds: ["m1"], materialCode: "P-10", materialName: "Product", qtyType: "Bag", good: 10, damage: 2, total: 999, weightMT: 0.6 },
+    { plantCode: "id20", materialId: "m2", materialIds: ["m2"], materialCode: "p-10", materialName: "Product", qtyType: "Bag", good: 3, damage: 1, total: 999, weightMT: 0.2 },
+    { plantCode: "ID23", materialId: "m3", materialIds: ["m3"], materialCode: "P-10", materialName: "Product", qtyType: "Bag", good: 4, damage: 0, total: 999, weightMT: 0.2 }
+  ]);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(
+    rows.map(row => [row.plantCode, row.materialCode, row.good, row.damage, row.total, row.weightMT, row.materialIds]),
+    [
+      ["ID20", "P-10", 13, 3, 16, 0.8, ["m1", "m2"]],
+      ["ID23", "P-10", 4, 0, 4, 0.2, ["m3"]]
+    ]
+  );
+});
+
+test("Excel export is an Excel-readable workbook and safely encodes text cells", async () => {
+  const workbook = createExcelWorkbook([["Product Name"], ["A&B <Product>"]]);
+  const content = await workbook.text();
+  assert.match(workbook.type, /application\/vnd\.ms-excel/);
+  assert.match(content, /A&amp;B &lt;Product&gt;/);
 });
 
 test("calculates MT weight from material pack weight", () => {

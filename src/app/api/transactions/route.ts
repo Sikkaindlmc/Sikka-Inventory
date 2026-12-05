@@ -3,21 +3,37 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { apiError, allowedPlantFilter, requireUser } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
-import { Material, StackCard, Transaction, TransitTypeEntry } from "@/lib/models";
+import { BinRange, Material, StackCard, Transaction, TransactionAudit, TransitTypeEntry } from "@/lib/models";
 import { movementSchema, stackCardMatchesMovementSelection } from "@/lib/validation";
-import { checkOutwardTimeline } from "@/lib/stockCalc";
+import { checkOutwardTimeline, checkOutwardWeightTimeline, quantityWeightKg } from "@/lib/stockCalc";
 import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
-import { INVALID_OUTWARD_QUANTITY } from "@/lib/transitType";
+import { INVALID_OUTWARD_QUANTITY, isBinToBinTransfer } from "@/lib/transitType";
 import { materialPlantFilter } from "@/lib/materialPlants";
 import { withApiResponse } from "@/lib/apiResponse";
 import { associatedTransactionFilter } from "@/lib/transactionDeletion";
+import { allocateTransferWeight, calculateBinTransfer, transferDocumentLabel, validateBinTransferAllocations } from "@/lib/binTransfer";
+import type { StackCardRecord } from "@/models/StackCard";
 
 async function currentBalance(filter: Record<string, unknown>, session?: mongoose.ClientSession) {
   const [result] = await Transaction.aggregate([
     { $match: { ...filter, isDeleted: { $ne: true } } },
-    { $group: { _id: null, balance: { $sum: { $cond: [{ $in: ["$type", ["OPENING", "INWARD"]] }, "$qty", { $multiply: ["$qty", -1] }] } } } }
+    { $group: { _id: null, balance: { $sum: { $cond: [{ $in: ["$type", ["OPENING", "INWARD"]] }, { $ifNull: ["$balanceQtyDelta", "$qty"] }, { $multiply: [{ $ifNull: ["$balanceQtyDelta", "$qty"] }, -1] }] } } } }
   ]).session(session || null);
   return result?.balance || 0;
+}
+
+async function currentWeightBalanceKg(
+  filter: Record<string, unknown>,
+  qtyType: string,
+  packWeightKg: number,
+  session: mongoose.ClientSession
+) {
+  const rows = await Transaction.find({ ...filter, isDeleted: { $ne: true } })
+    .select("type qty weightKg isDeleted").session(session).lean();
+  return rows.reduce((total, transaction) => {
+    const weightKg = transaction.weightKg ?? quantityWeightKg(transaction.qty, qtyType, packWeightKg);
+    return total + weightKg * (transaction.type === "OUTWARD" ? -1 : 1);
+  }, 0);
 }
 
 async function getHandler(request: Request) {
@@ -75,15 +91,32 @@ async function postHandler(request: Request) {
     const input = movementSchema.parse(raw);
     const plantCode = input.plantCode.toUpperCase();
     if (!mongoose.Types.ObjectId.isValid(input.stackCardId)) throw new Error("Select a valid Stack Card.");
+    const binTransfer = isBinToBinTransfer(input.transitType);
+    if (input.type === "INWARD" && binTransfer) {
+      throw new Error("Select a completed Outward transfer in Pending BIN Transfers to record this Inward.");
+    }
+    if (input.type !== "OUTWARD" && input.shortageKg > 0) {
+      throw new Error("Shortage KG is only valid for a BIN to BIN Outward.");
+    }
+    if (input.type === "OUTWARD" && !binTransfer && input.destinationAllocations.length) {
+      throw new Error("Destination BIN allocations are only valid for a BIN to BIN Outward.");
+    }
+    if (binTransfer && input.type === "OUTWARD") {
+      validateBinTransferAllocations(input.qty, input.destinationAllocations);
+    }
     if (user.role !== "admin" && !user.accessPlants.includes(plantCode)) throw new Error("FORBIDDEN");
     await connectDB();
-    await initializeStockLock(input.stackCardId);
+    const lockIds = Array.from(new Set([
+      input.stackCardId,
+      ...input.destinationAllocations.map(allocation => allocation.destinationStackCardId)
+    ])).sort();
+    await Promise.all(lockIds.map(initializeStockLock));
     const session = await mongoose.startSession();
     const newTransactionId = new mongoose.Types.ObjectId(input.requestId);
     let created: unknown;
     try {
       await session.withTransaction(async () => {
-        await acquireStockLock(input.stackCardId, session);
+        for (const lockId of lockIds) await acquireStockLock(lockId, session);
         const stackCard = await StackCard.findById(input.stackCardId).session(session);
         if (!stackCard || !stackCardMatchesMovementSelection(stackCard, {
           plantCode, binNo: input.binNo, materialId: input.materialId
@@ -92,12 +125,17 @@ async function postHandler(request: Request) {
         }
         const existing = await Transaction.findById(newTransactionId).session(session).lean();
         if (existing) {
-          const sameRequest = String(existing.stackCardId) === String(stackCard._id) &&
+          const sameBaseRequest = String(existing.stackCardId) === String(stackCard._id) &&
             existing.type === input.type && existing.plantCode === plantCode &&
             String(existing.createdBy?.userId || "") === user.id &&
             existing.qty === input.qty && existing.transitType === input.transitType &&
-            existing.dateTime.getTime() === input.dateTime.getTime() &&
-            existing.truckNo === input.truckNo && existing.documentNo === input.documentNo;
+            existing.dateTime.getTime() === input.dateTime.getTime();
+          const sameTransferRequest = binTransfer && input.type === "OUTWARD" &&
+            (existing.shortageKg || 0) === input.shortageKg &&
+            JSON.stringify((existing.transferInitialAllocations || []).map(item => [String(item.stackCardId), item.qty])) ===
+            JSON.stringify(input.destinationAllocations.map(item => [item.destinationStackCardId, item.qty]));
+          const sameRequest = sameBaseRequest && (binTransfer ? sameTransferRequest :
+            existing.truckNo === input.truckNo && existing.documentNo === input.documentNo);
           if (!sameRequest) throw new Error("This transaction submission ID has already been used.");
           created = existing;
           return;
@@ -105,6 +143,53 @@ async function postHandler(request: Request) {
         if (input.dateTime < stackCard.openingDateTime) throw new Error("Transaction date cannot be before the Stack Card opening date-time.");
         const material = await Material.findOne({ _id: stackCard.materialId, ...materialPlantFilter(plantCode), active: true }).session(session);
         if (!material) throw new Error("The Stack Card material is not active for this plant.");
+        const transferAccounting = binTransfer && input.type === "OUTWARD"
+          ? calculateBinTransfer(input.qty, input.shortageKg, material.qtyType, material.packWeight)
+          : null;
+        if (transferAccounting) {
+          const sourceRange = await BinRange.exists({
+            plantCode, prefix: stackCard.binPrefix, active: true,
+            fromSequence: { $lte: stackCard.binSequence }, toSequence: { $gte: stackCard.binSequence }
+          }).session(session);
+          if (!sourceRange) throw new Error("The source BIN is not active for this plant.");
+        }
+        let destinationCards: mongoose.HydratedDocument<StackCardRecord>[] = [];
+        if (transferAccounting) {
+          const [inboundTransitType, destinationRanges] = await Promise.all([
+            TransitTypeEntry.exists({
+              plantCode, materialId: material._id, inventoryType: "INWARD", transitType: input.transitType
+            }).session(session),
+            BinRange.find({ plantCode, active: true })
+              .select("plantCode prefix fromSequence toSequence").session(session).lean()
+          ]);
+          if (!inboundTransitType) throw new Error("BIN to BIN Move is not configured for Inward for this material.");
+          const candidates = await StackCard.find({
+            plantCode,
+            materialId: material._id,
+            _id: { $ne: stackCard._id }
+          }).session(session);
+          const activeCandidates = candidates.filter(destination => destinationRanges.some(range =>
+            range.plantCode === destination.plantCode && range.prefix === destination.binPrefix &&
+            destination.binSequence >= range.fromSequence && destination.binSequence <= range.toSequence
+          ));
+          if (input.destinationAllocations.length) {
+            const requestedIds = new Set(input.destinationAllocations.map(allocation => allocation.destinationStackCardId));
+            destinationCards = activeCandidates.filter(card => requestedIds.has(String(card._id)));
+            if (destinationCards.length !== input.destinationAllocations.length) {
+              throw new Error("Choose active destination Stack Cards.");
+            }
+          }
+          for (const destination of destinationCards) {
+            if (destination._id.equals(stackCard._id)) throw new Error("The source BIN cannot be selected as its own destination.");
+            if (destination.plantCode !== plantCode ||
+                !destination.materialId.equals(material._id)) {
+              throw new Error("Choose a destination Stack Card for the same plant and material.");
+            }
+            if (input.dateTime < destination.openingDateTime) {
+              throw new Error("The transfer date cannot be before a destination Stack Card's opening date-time.");
+            }
+          }
+        }
         const transitType = await TransitTypeEntry.exists({
           plantCode, materialId: material._id, inventoryType: input.type, transitType: input.transitType
         }).session(session);
@@ -117,18 +202,123 @@ async function postHandler(request: Request) {
           const balance = await currentBalance({ ...base, dateTime: { $lt: input.dateTime } }, session);
           if (balance < 0) throw new Error("This stock balance is negative; review back-dated transactions first.");
           const laterTransactions = await Transaction.find({ ...base, dateTime: { $gte: input.dateTime }, isDeleted: { $ne: true } }).sort({ dateTime: 1, _id: 1 }).session(session).lean();
+          const movement = {
+            _id: newTransactionId, type: input.type, dateTime: input.dateTime, qty: input.qty,
+            ...(transferAccounting ? {
+              balanceQtyDelta: transferAccounting.balanceQtyDelta,
+              weightKg: transferAccounting.netWeightKg
+            } : {})
+          };
           const timeline = [...laterTransactions, {
-            _id: newTransactionId, type: input.type, dateTime: input.dateTime, qty: input.qty
+            ...movement
           }].sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime() || String(a._id).localeCompare(String(b._id)));
           try { checkOutwardTimeline(balance, timeline, newTransactionId); }
           catch { throw new Error(INVALID_OUTWARD_QUANTITY); }
+          if (transferAccounting) {
+            const balanceWeightKg = await currentWeightBalanceKg(
+              { ...base, dateTime: { $lt: input.dateTime } }, material.qtyType, material.packWeight, session
+            );
+            const laterWeightTransactions = laterTransactions.map(transaction => ({
+              ...transaction,
+              weightKg: transaction.weightKg ?? quantityWeightKg(transaction.qty, material.qtyType, material.packWeight)
+            }));
+            try {
+              checkOutwardWeightTimeline(
+                balanceWeightKg, [...laterWeightTransactions, movement], newTransactionId,
+                material.qtyType, material.packWeight
+              );
+            } catch {
+              throw new Error("The transfer's net weight exceeds the available source BIN weight.");
+            }
+          }
         }
+        const { destinationAllocations, shortageKg, ...transactionInput } = input;
+        const destinationById = new Map(destinationCards.map(card => [String(card._id), card]));
+        const allocatedWeights = transferAccounting
+          ? allocateTransferWeight(transferAccounting.netWeightKg, input.qty, destinationAllocations)
+          : [];
+        const destinationSummary = allocatedWeights.map(allocation => {
+          const destination = destinationById.get(allocation.destinationStackCardId);
+          if (!destination) throw new Error("Choose a valid destination Stack Card.");
+          return { binNo: destination.binNo, qty: allocation.qty };
+        });
+        const transferDocumentNo = transferAccounting
+          ? transferDocumentLabel(destinationSummary, destinationAllocations.length ? 0 : input.qty)
+          : transactionInput.documentNo;
         const [transaction] = await Transaction.create([{
-          ...input, plantCode, stackCardId: stackCard._id, binNo: stackCard.binNo,
+          ...transactionInput, plantCode, stackCardId: stackCard._id, binNo: stackCard.binNo,
           binPrefix: stackCard.binPrefix, binSequence: stackCard.binSequence,
           _id: newTransactionId, materialId: material._id, category: stackCard.category,
+          ...(transferAccounting ? {
+            balanceQtyDelta: transferAccounting.balanceQtyDelta,
+            weightKg: transferAccounting.netWeightKg,
+            shortageKg,
+            transferOutwardId: newTransactionId,
+            transferInitialAllocations: destinationAllocations.map(allocation => ({
+              stackCardId: new mongoose.Types.ObjectId(allocation.destinationStackCardId),
+              qty: allocation.qty
+            })),
+            documentNo: transferDocumentNo,
+            truckNo: shortageKg > 0 ? `LOSS - ${shortageKg} KG` : ""
+          } : {}),
           createdBy: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName }
         }], { session });
+        if (transferAccounting) {
+          const createdInwards = [];
+          if (destinationAllocations.length) {
+          for (const allocation of allocatedWeights) {
+            const destination = destinationById.get(allocation.destinationStackCardId);
+            if (!destination) throw new Error("Choose a valid destination Stack Card.");
+            const [inward] = await Transaction.create([{
+              type: "INWARD",
+              stackCardId: destination._id,
+              plantCode,
+              binNo: destination.binNo,
+              binPrefix: destination.binPrefix,
+              binSequence: destination.binSequence,
+              materialId: material._id,
+              category: destination.category,
+              qty: allocation.qty,
+              balanceQtyDelta: allocation.qty,
+              weightKg: allocation.weightKg,
+              transitType: input.transitType,
+              truckNo: "",
+              documentNo: `FROM BIN - ${stackCard.binNo}`,
+              remarks: `Linked Outward ${newTransactionId}`,
+              dateTime: input.dateTime,
+              transferOutwardId: newTransactionId,
+              transferDestinationStackCardId: destination._id,
+              createdBy: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName }
+            }], { session });
+            createdInwards.push(inward);
+          }
+          }
+          const occurredAt = new Date();
+          await TransactionAudit.create([
+            {
+              transactionId: transaction._id, stackCardId: stackCard._id, action: "TRANSFER",
+              actor: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName },
+              occurredAt,
+              previousValues: {},
+              newValues: {
+                transferOutwardId: String(transaction._id), shortageKg,
+                destinationAllocations: destinationSummary
+              }
+            },
+            ...createdInwards.map(inward => ({
+              transactionId: inward._id, stackCardId: inward.stackCardId, action: "TRANSFER" as const,
+              actor: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName },
+              occurredAt,
+              previousValues: {},
+              newValues: {
+                transferOutwardId: String(transaction._id),
+                sourceBinNo: stackCard.binNo,
+                qty: inward.qty,
+                weightKg: inward.weightKg
+              }
+            }))
+          ], { session, ordered: true });
+        }
         created = transaction;
       });
       return NextResponse.json({ item: created }, { status: 201 });

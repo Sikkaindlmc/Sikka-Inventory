@@ -43,12 +43,16 @@ export function buildStackCardDisplayRows(rows: Tx[], qtyType: string, packWeigh
     return {
       tx,
       date: formatStackCardDate(tx.dateTime),
-      transitType: tx.transitType || (tx.type === "OPENING" ? "Opening" : tx.type === "INWARD" ? "Inward" : "Outward"),
+      transitType: `${tx.transitType || (tx.type === "OPENING" ? "Opening" : tx.type === "INWARD" ? "Inward" : "Outward")}${
+        tx.transitType === "BIN to BIN Move" && tx.documentNo ? `\n${tx.documentNo}` : ""
+      }`,
       opening: formatStackCardQty(opening),
       inward: tx.type === "INWARD" ? formatStackCardQty(tx.qty) : "",
       outward: tx.type === "OUTWARD" ? formatStackCardQty(tx.qty) : "",
       balance: formatStackCardQty(balance),
-      weightMT: packWeight > 0 ? formatStackCardQty(weightMT(balance, qtyType, packWeight)) : "-"
+      weightMT: tx.balanceWeight !== undefined
+        ? formatStackCardQty(tx.balanceWeight)
+        : packWeight > 0 ? formatStackCardQty(weightMT(balance, qtyType, packWeight)) : "-"
     };
   });
 }

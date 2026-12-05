@@ -4,7 +4,7 @@ import { allowedPlantFilter, apiError, requireUser } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { endOfLocalDay } from "@/lib/date";
 import { CategoryMaster, Material, Plant, StackCard, Transaction } from "@/lib/models";
-import { weightMT } from "@/lib/weightCalc";
+import { aggregateWeightMT, stockBalanceAccumulators } from "@/lib/stockAggregation";
 import { buildStackCardCategoryBalances } from "@/lib/stackCardCategoryStock";
 import { withApiResponse } from "@/lib/apiResponse";
 
@@ -30,7 +30,7 @@ async function getHandler(request: Request) {
             stackCardId: { $ifNull: ["$stackCardId", null] },
             plantCode: "$plantCode", binNo: "$binNo", materialId: "$materialId", category: "$category"
           },
-          balance: { $sum: { $cond: [{ $in: ["$type", ["OPENING", "INWARD"]] }, "$qty", { $multiply: ["$qty", -1] }] } }
+          ...stockBalanceAccumulators()
         } }
       ]),
       CategoryMaster.find({ plantId: plant._id }).select("_id plantId categoryName historicalNames status").lean()
@@ -66,7 +66,7 @@ async function getHandler(request: Request) {
       const current = grouped.get(key);
       if (current) {
         current.balanceQty += stock.balance;
-        current.weightMT += weightMT(stock.balance, material.qtyType, material.packWeight);
+        current.weightMT += aggregateWeightMT(stock.weightBalanceQty, stock.explicitWeightKg, material.qtyType, material.packWeight);
       } else {
         grouped.set(key, {
           plantCode,
@@ -76,7 +76,7 @@ async function getHandler(request: Request) {
           category: stock.categoryName,
           balanceQty: stock.balance,
           qtyType: material.qtyType,
-          weightMT: weightMT(stock.balance, material.qtyType, material.packWeight),
+          weightMT: aggregateWeightMT(stock.weightBalanceQty, stock.explicitWeightKg, material.qtyType, material.packWeight),
           sortPrefix: stock.card.binPrefix,
           sortSequence: stock.card.binSequence
         });

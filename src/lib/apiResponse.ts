@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { isMongoConnectionFailure, logMongoError, safeDatabaseErrorMessage } from "@/lib/db";
 
 type ApiEnvelope<T> = { success: boolean; message: string; data: T | null; code?: string };
 
@@ -45,17 +46,17 @@ export function apiErrorResponse(error: unknown) {
     );
   }
   if (error instanceof Error && error.name === "DatabaseConnectionError") {
-    return apiFailure("Server not reachable. Please try again later.", 503, "SERVICE_UNAVAILABLE");
+    return apiFailure(safeDatabaseErrorMessage(error), 503, "SERVICE_UNAVAILABLE");
   }
 
-  if (message.includes("MONGODB_URI") || message.includes("JWT_SECRET")) {
+  if (/MONGODB_(?:URI|DB)|JWT_SECRET/.test(message)) {
     logServerError(error);
-    return apiFailure("Server error. Please try again later.", 500, "SERVER_ERROR");
+    return apiFailure(safeDatabaseErrorMessage(error), 500, "SERVER_ERROR");
   }
 
-  if (error instanceof Error && /Mongo|Mongoose|ECONNREFUSED|ETIMEDOUT|ENOTFOUND/.test(`${error.name} ${error.message}`)) {
-    logServerError(error);
-    return apiFailure("Server not reachable. Please try again later.", 503, "SERVICE_UNAVAILABLE");
+  if (isMongoConnectionFailure(error)) {
+    logMongoError(error);
+    return apiFailure(safeDatabaseErrorMessage(error), 503, "SERVICE_UNAVAILABLE");
   }
 
   if (error instanceof Error && ["CastError", "ValidationError"].includes(error.name)) {

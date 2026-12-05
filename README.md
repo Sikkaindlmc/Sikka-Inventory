@@ -29,7 +29,7 @@ Signed-in sessions use an HTTP-only persistent cookie with a one-year lifetime. 
 
 ### Login troubleshooting
 
-If sign-in reports a server error, confirm `.env.local` contains `MONGODB_URI`, `MONGODB_DB`, and a `JWT_SECRET` of at least 32 characters. URL-encode special characters in the MongoDB password and allow the server's IP in Atlas Network Access. The API logs only safe configuration/database diagnostics and returns JSON to the browser.
+If sign-in reports a server error, confirm `.env.local` contains `MONGODB_URI`, `MONGODB_DB`, and a `JWT_SECRET` of at least 32 characters. Next.js loads the root `.env.local` at startup; restart `npm run dev` after changing it. The shared database helper also loads the root environment for standalone scripts. URL-encode special characters in the MongoDB password and allow the server's IP in Atlas Network Access. The API logs redacted underlying database diagnostics and returns safe, specific guidance to the browser.
 
 ## MongoDB Atlas
 
@@ -66,11 +66,11 @@ The site is installable on Android Chrome/Edge, Windows Chrome/Edge, and iOS/iPa
 npm run pwa:assets
 ```
 
-Chrome/Edge show an **Install Sikka Inventory** prompt when the browser supports installation; the same action is available in Profile. On iPhone/iPad Safari, use **Share → Add to Home Screen**. Installed PWAs suppress install prompts.
+Chrome/Edge show an **Install Sikka Inventory** prompt when the browser supports installation; the event is captured before client hydration, and Android Chrome also shows menu instructions if the browser does not offer a prompt. On iPhone/iPad Safari, use **Share → Add to Home Screen**. Installed PWAs suppress install prompts.
 
 The service worker serves navigations from the network and uses stale-while-revalidate only for static assets. It never caches authenticated API data. When the browser is offline, navigation shows the Retry page and the app displays an Offline banner. The app-version endpoint is checked on open and every 30 minutes; deployments identified by Vercel commit SHA offer **New version available - Refresh**. Updates to the website do not require reinstalling.
 
-PDF/Excel downloads in Android and Windows browsers use the normal browser download flow. On iPhone/iPad, PDF files are sent to the system share sheet, where the user can choose Save to Files, Print, Mail, or another app. PWA storage permissions are controlled by each browser/OS; a website cannot retain permanent storage permission.
+Stack Card PDFs are rendered by the server and delivered as authenticated file downloads, avoiding large client-side PDF/base64 allocations on mobile. Android native builds use DownloadManager; Android/Windows browsers use the browser download flow. On iPhone/iPad, PDF files are sent to the system share sheet, where the user can choose Save to Files, Print, Mail, or another app. PWA storage permissions are controlled by each browser/OS; a website cannot retain permanent storage permission.
 
 ## Android app (Capacitor)
 

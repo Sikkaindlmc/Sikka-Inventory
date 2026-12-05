@@ -2,13 +2,14 @@
 import Link from "next/link";
 import useSWR from "swr";
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { LockKeyhole } from "lucide-react";
+import { LockKeyhole, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, fetcher, fmt } from "@/lib/client";
 import { enumerateBinRanges } from "@/lib/binCode";
 import { useStockOptions } from "@/hooks/useStock";
 import { Material, Plant, StackCard, StockOptions, TransitTypeRecord, User } from "@/types";
-import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isInternalTransfer } from "@/lib/transitType";
+import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, isInternalTransfer } from "@/lib/transitType";
+import { calculateBinTransfer } from "@/lib/binTransfer";
 import Modal from "@/components/common/Modal";
 import Field, { inputClass, selectClass } from "@/components/common/Field";
 import { STACK_CARD_DUPLICATE_MESSAGE } from "@/lib/duplicateValidation";
@@ -16,6 +17,16 @@ import { isMaterialAssignedToPlant } from "@/lib/materialPlants";
 import { useI18n } from "@/i18n";
 
 type StackCardCategoryOption = { _id: string; name: string };
+type PendingBinTransfer = {
+  _id: string;
+  sourceStackCardId: string;
+  sourceBinNo: string;
+  qty: number;
+  shortageKg: number;
+  allocatedQty: number;
+  pendingQty: number;
+  dateTime: string;
+};
 
 function nowLocal() {
   const date = new Date();
@@ -38,6 +49,9 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   const [busy, setBusy] = useState(false);
   const [duplicateError, setDuplicateError] = useState("");
   const [categoryTouched, setCategoryTouched] = useState(false);
+  const [shortageKg, setShortageKg] = useState("0");
+  const [destinationAllocations, setDestinationAllocations] = useState<Array<{ destinationStackCardId: string; qty: string }>>([]);
+  const [transferOutwardId, setTransferOutwardId] = useState("");
   const submitting = useRef(false);
   const requestId = useRef("");
   const set = (key: keyof typeof values, value: string) => {
@@ -49,8 +63,14 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
       ...(key === "materialId" ? { categoryId: "" } : {}),
       ...(key === "transitType" && value && isInternalTransfer(value) ? { truckNo: "", documentNo: "" } : {})
     }));
+    requestId.current = "";
     if (key === "plantCode" || key === "materialId") setCategoryTouched(false);
     if (key === "binNo" || key === "materialId" || key === "categoryId") setDuplicateError("");
+    if (key === "plantCode" || key === "binNo" || key === "stackCardId" || key === "transitType") {
+      setShortageKg("0");
+      setDestinationAllocations([]);
+      setTransferOutwardId("");
+    }
   };
   const plants = options?.plants || [];
   const ranges = (options?.bins || []).filter(bin => bin.plantCode === values.plantCode && bin.active !== false);
@@ -104,9 +124,48 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   const stockKey = type !== "OPENING" && selectedCard && isoDate
     ? `/api/inventory/available-qty?stackCardId=${encodeURIComponent(selectedCard._id)}&dateTime=${encodeURIComponent(isoDate)}`
     : null;
-  const { data: stockData } = useSWR<{ available: number }>(stockKey, fetcher);
+  const { data: stockData } = useSWR<{ available: number; availableWeightKg: number }>(stockKey, fetcher);
   const available = stockData?.available || 0;
+  const availableWeightKg = stockData?.availableWeightKg || 0;
   const configuredTransitType = transitTypes.some(option => option.transitType === values.transitType);
+  const binTransfer = type !== "OPENING" && isBinToBinTransfer(values.transitType);
+  const destinationCardsKey = type === "OUTWARD" && binTransfer && selectedCard
+    ? `/api/bin-transfers?view=destinations&plantCode=${encodeURIComponent(values.plantCode)}&sourceStackCardId=${encodeURIComponent(selectedCard._id)}`
+    : null;
+  const { data: destinationCardsData, error: destinationCardsError, isLoading: destinationCardsLoading } =
+    useSWR<{ items: StackCard[] }>(destinationCardsKey, fetcher, { revalidateOnMount: true, dedupingInterval: 0 });
+  const destinationCards = destinationCardsData?.items || [];
+  const pendingTransfersKey = type === "INWARD" && binTransfer && selectedCard
+    ? `/api/bin-transfers?view=pending&plantCode=${encodeURIComponent(values.plantCode)}&destinationStackCardId=${encodeURIComponent(selectedCard._id)}`
+    : null;
+  const { data: pendingTransfersData, error: pendingTransfersError, isLoading: pendingTransfersLoading } =
+    useSWR<{ items: PendingBinTransfer[] }>(pendingTransfersKey, fetcher, { revalidateOnMount: true, dedupingInterval: 0 });
+  const pendingTransfers = pendingTransfersData?.items || [];
+  const selectedPendingTransfer = pendingTransfers.find(item => item._id === transferOutwardId);
+  const allocationTotal = destinationAllocations.reduce((total, item) => total + (Number(item.qty) || 0), 0);
+  const transferQty = Number(values.qty);
+  const allocationComplete = destinationAllocations.length === 0 || (
+    destinationAllocations.every(item => item.destinationStackCardId && Number.isFinite(Number(item.qty)) && Number(item.qty) > 0) &&
+    Math.abs(allocationTotal - transferQty) < 1e-8
+  );
+  const transferAccounting = (() => {
+    if (type !== "OUTWARD" || !binTransfer || !selectedCard || !Number.isFinite(transferQty) || transferQty <= 0) return null;
+    try {
+      const material = cardMaterial(selectedCard);
+      return material ? calculateBinTransfer(transferQty, Number(shortageKg), material.qtyType, material.packWeight) : null;
+    } catch { return null; }
+  })();
+  const transferAccountingError = (() => {
+    if (type !== "OUTWARD" || !binTransfer || !selectedCard || !values.qty || !Number.isFinite(transferQty) || transferQty <= 0) return "";
+    try {
+      const material = cardMaterial(selectedCard);
+      if (!material) return "";
+      calculateBinTransfer(transferQty, Number(shortageKg), material.qtyType, material.packWeight);
+      return "";
+    } catch (error) {
+      return error instanceof Error ? error.message : t("Invalid shortage.");
+    }
+  })();
 
   useEffect(() => {
     if (plants.length === 1 && !values.plantCode) set("plantCode", plants[0].plantCode);
@@ -123,6 +182,27 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
     if (stackCards.length === 1 && values.stackCardId !== stackCards[0]._id) set("stackCardId", stackCards[0]._id);
     else if (values.stackCardId && !stackCards.some(card => card._id === values.stackCardId)) set("stackCardId", "");
   }, [stackCards, values.stackCardId]);
+  useEffect(() => {
+    setDestinationAllocations([]);
+    setTransferOutwardId("");
+  }, [values.stackCardId]);
+
+  function updateDestinationAllocation(index: number, patch: Partial<{ destinationStackCardId: string; qty: string }>) {
+    requestId.current = "";
+    setDestinationAllocations(current => current.map((allocation, row) =>
+      row === index ? { ...allocation, ...patch } : allocation
+    ));
+  }
+
+  function addDestinationAllocation() {
+    requestId.current = "";
+    setDestinationAllocations(current => [...current, { destinationStackCardId: "", qty: "" }]);
+  }
+
+  function removeDestinationAllocation(index: number) {
+    requestId.current = "";
+    setDestinationAllocations(current => current.filter((_, row) => row !== index));
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -132,6 +212,15 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
       const quantity = Number(values.qty);
       if (!Number.isFinite(quantity) || quantity <= 0) {
         toast.error(t(type === "INWARD" ? INVALID_INWARD_QUANTITY : INVALID_OUTWARD_QUANTITY));
+        return;
+      }
+      if (type === "OUTWARD" && binTransfer && !allocationComplete) {
+        toast.error(t("Destination allocations must exactly match the Outward quantity."));
+        return;
+      }
+      if (type === "INWARD" && binTransfer &&
+          (!selectedPendingTransfer || Number(values.qty) > selectedPendingTransfer.pendingQty)) {
+        toast.error(t("Select a pending transfer and enter a quantity no greater than the pending amount."));
         return;
       }
     }
@@ -159,13 +248,31 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
       } else {
         if (!selectedCard) throw new Error(stackCards.length ? t("Select a Stack Card.") : t("Create a Stack Card first."));
         if (!requestId.current) requestId.current = createRequestId();
-        await api(type === "INWARD" ? "/api/inventory/inward" : "/api/inventory/outward", "POST", {
-          plantCode: values.plantCode, binNo: selectedCard.binNo, materialId: selectedCardMaterialId,
-          stackCardId: selectedCard._id, qty: Number(values.qty), requestId: requestId.current,
-          transitType: values.transitType,
-          truckNo: values.truckNo, documentNo: values.documentNo,
-          dateTime: new Date(values.dateTime).toISOString()
-        });
+        if (type === "INWARD" && binTransfer) {
+          if (!selectedPendingTransfer) throw new Error(t("Select a pending BIN transfer."));
+          await api("/api/bin-transfers", "POST", {
+            outwardTransactionId: selectedPendingTransfer._id,
+            destinationStackCardId: selectedCard._id,
+            qty: Number(values.qty),
+            requestId: requestId.current,
+            dateTime: new Date(values.dateTime).toISOString()
+          });
+        } else {
+          await api(type === "INWARD" ? "/api/inventory/inward" : "/api/inventory/outward", "POST", {
+            plantCode: values.plantCode, binNo: selectedCard.binNo, materialId: selectedCardMaterialId,
+            stackCardId: selectedCard._id, qty: Number(values.qty), requestId: requestId.current,
+            transitType: values.transitType,
+            truckNo: values.truckNo, documentNo: values.documentNo,
+            ...(type === "OUTWARD" && binTransfer ? {
+              shortageKg: Number(shortageKg),
+              destinationAllocations: destinationAllocations.map(item => ({
+                destinationStackCardId: item.destinationStackCardId,
+                qty: Number(item.qty)
+              }))
+            } : {}),
+            dateTime: new Date(values.dateTime).toISOString()
+          });
+        }
         toast.success(t("{type} transaction recorded.", { type: t(type) }));
         onSaved();
       }
@@ -185,7 +292,10 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
       ? Boolean(values.materialId && !categoryOptionsLoading && !categoryOptionsError && categoryOptions.length)
       : Boolean(selectedCard && !cardsLoading)) &&
     (type === "OPENING" || (configuredTransitType && Number.isFinite(movementQuantity) && movementQuantity > 0)) &&
-    !busy && !(type === "OUTWARD" && Number(values.qty) > available);
+    !busy &&
+    !(type === "OUTWARD" && (transferAccounting?.balanceQtyDelta ?? Number(values.qty)) > available) &&
+    !(type === "OUTWARD" && binTransfer && (!transferAccounting || Boolean(transferAccountingError) || !allocationComplete)) &&
+    !(type === "INWARD" && binTransfer && (!selectedPendingTransfer || Number(values.qty) > (selectedPendingTransfer?.pendingQty || 0)));
   const footer = <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
     <button type="button" onClick={onClose} className="min-h-11 rounded-xl border border-line px-5 text-sm font-semibold">{t("Cancel")}</button>
     <button form="transaction-form" disabled={!canSave} className="min-h-11 rounded-xl bg-forest px-6 text-sm font-semibold text-white disabled:opacity-50">
@@ -260,24 +370,93 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
           <Info label="Qty type" value={transactionMaterial?.qtyType || selectedCard.qtyType}/>
           <div><p className="text-[10px] font-semibold uppercase text-slate-400">{t("Category")}</p><p className="mt-1 flex items-center gap-1.5 text-xs font-medium"><LockKeyhole size={13} aria-hidden="true"/>{selectedCard.category}</p></div>
         </div>}
-        <Field label="Available Qty"><div aria-readonly="true" className="flex h-11 items-center rounded-xl border border-line bg-slate-50 px-3 text-sm font-semibold">{stockKey ? `${fmt(available)} ${selectedQtyType || ""}` : "Select a Stack Card"}</div></Field>
+        <Field label="Available Qty"><div aria-readonly="true" className="flex min-h-11 flex-col justify-center rounded-xl border border-line bg-slate-50 px-3 py-2 text-sm font-semibold">
+          {stockKey ? <>{fmt(available)} {selectedQtyType || ""}<span className="mt-1 text-[10px] font-normal text-slate-500">{fmt(availableWeightKg)} KG available</span></> : "Select a Stack Card"}
+        </div></Field>
       </>}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Date and time" required><input required type="datetime-local" value={values.dateTime} onChange={e => set("dateTime", e.target.value)} className={inputClass}/></Field>
-        {type !== "OPENING" &&         <Field label="Transit Type" required><select required disabled={!values.plantCode || !selectedCard || transitTypesLoading || Boolean(transitTypeError) || !transitTypes.length} value={values.transitType} onChange={e => set("transitType", e.target.value)} className={selectClass}>        <option value="">{!values.plantCode || !selectedCard ? t("Select material first") : transitTypesLoading ? t("Loading Transit Types…") : transitTypeError ? t("Could not load Transit Types") : !transitTypes.length ? t("No Transit Type found. Add it in Data Master") : t("Select transit type")}</option>{transitTypes.map(option => <option key={option._id} value={option.transitType}>{option.transitType}</option>)}</select>
+        {type !== "OPENING" && <Field label="Transit Type" required><select required disabled={!values.plantCode || !selectedCard || transitTypesLoading || Boolean(transitTypeError) || !transitTypes.length} value={values.transitType} onChange={e => set("transitType", e.target.value)} className={selectClass}>
+          <option value="">{!values.plantCode || !selectedCard ? t("Select material first") : transitTypesLoading ? t("Loading Transit Types…") : transitTypeError ? t("Could not load Transit Types") : !transitTypes.length ? t("No Transit Type found. Add it in Data Master") : t("Select transit type")}</option>
+          {transitTypes.map(option => <option key={option._id} value={option.transitType}>{option.transitType}</option>)}
+        </select>
           {transitTypeError && <p role="alert" className="mt-1 text-xs text-red-600">{transitTypeError.message}</p>}
           {!transitTypesLoading && !transitTypeError && selectedCard && !transitTypes.length && <p role="status" className="mt-1 text-xs text-amber-700">{t("No Transit Type found. Add it in Data Master")}</p>}
         </Field>}
         <Field label={type === "OPENING" ? "Opening Stock Qty" : `${type === "INWARD" ? "Inward" : "Outward"} Qty`} required>
           <input required type="number" min="0.001" step="any" value={values.qty} onChange={e => { e.currentTarget.setCustomValidity(""); set("qty", e.target.value); }} onInvalid={e => e.currentTarget.setCustomValidity(t(type === "INWARD" ? INVALID_INWARD_QUANTITY : type === "OUTWARD" ? INVALID_OUTWARD_QUANTITY : "Enter an opening quantity greater than zero."))} className={inputClass}/>
         </Field>
-        {type !== "OPENING" && <Field label="Truck No."><input disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))} value={values.truckNo} onChange={e => set("truckNo", e.target.value)} className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-400`}/></Field>}
-        {type !== "OPENING" && <Field label="Document No."><input disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))} value={values.documentNo} onChange={e => set("documentNo", e.target.value)} className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-400`}/></Field>}
+        {type === "OUTWARD" && binTransfer && <Field label="Shortage KG">
+          <input type="number" min="0" step="any" value={shortageKg} onChange={event => {
+            requestId.current = "";
+            setShortageKg(event.target.value);
+          }} className={inputClass}/>
+          {transferAccounting && <p className="mt-1 text-xs text-slate-600">
+            Gross: {fmt(transferAccounting.grossWeightKg)} KG · Net transfer: {fmt(transferAccounting.netWeightKg)} KG
+          </p>}
+        </Field>}
+        {type === "INWARD" && binTransfer && <Field label="Pending BIN Transfer" required>
+          <select required disabled={!selectedCard || pendingTransfersLoading || Boolean(pendingTransfersError) || !pendingTransfers.length}
+            value={transferOutwardId}
+            onChange={event => {
+              const transferId = event.target.value;
+              const transfer = pendingTransfers.find(item => item._id === transferId);
+              requestId.current = "";
+              setTransferOutwardId(transferId);
+              if (transfer) set("qty", String(transfer.pendingQty));
+            }} className={selectClass}>
+            <option value="">{pendingTransfersLoading ? t("Loading pending transfers…") : pendingTransfersError ? t("Unable to load pending transfers") : t("Select pending transfer")}</option>
+            {pendingTransfers.map(transfer => <option key={transfer._id} value={transfer._id}>
+              FROM BIN - {transfer.sourceBinNo} · {fmt(transfer.pendingQty)} {selectedQtyType || ""}
+            </option>)}
+          </select>
+          {pendingTransfersError && <p role="alert" className="mt-1 text-xs text-red-600">{pendingTransfersError.message}</p>}
+          {!pendingTransfersLoading && !pendingTransfersError && !pendingTransfers.length && <p role="status" className="mt-1 text-xs text-amber-700">{t("No pending BIN transfers are available for this material and category.")}</p>}
+          {selectedPendingTransfer && <p className="mt-1 text-xs font-semibold text-forest">FROM BIN - {selectedPendingTransfer.sourceBinNo} · {fmt(selectedPendingTransfer.pendingQty)} {selectedQtyType || ""} pending</p>}
+        </Field>}
+        {type !== "OPENING" && !binTransfer && <Field label="Truck No."><input disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))} value={values.truckNo} onChange={e => set("truckNo", e.target.value)} className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-400`}/></Field>}
+        {type !== "OPENING" && !binTransfer && <Field label="Document No."><input disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))} value={values.documentNo} onChange={e => set("documentNo", e.target.value)} className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-400`}/></Field>}
       </div>
+      {type === "OUTWARD" && binTransfer && <section className="space-y-3 rounded-xl border border-line bg-white p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div><h3 className="text-sm font-semibold">{t("TO BIN")}</h3><p className="text-xs text-slate-500">{t("Choose destination BINs or save this as a pending transfer.")}</p></div>
+          <button type="button" disabled={destinationCardsLoading || Boolean(destinationCardsError) || !destinationCards.length}
+            onClick={addDestinationAllocation} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-line px-3 text-xs font-semibold disabled:opacity-50">
+            <Plus size={15}/>{t("Add destination")}
+          </button>
+        </div>
+        {destinationCardsLoading && <p role="status" className="text-xs text-slate-500">{t("Loading active destination BINs…")}</p>}
+        {destinationCardsError && <p role="alert" className="text-xs text-red-600">{destinationCardsError.message}</p>}
+        {!destinationCardsLoading && !destinationCardsError && !destinationCards.length && <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{t("No matching active destination Stack Cards are available.")}</p>}
+        {destinationAllocations.map((allocation, index) => {
+          const usedElsewhere = new Set(destinationAllocations.filter((_, row) => row !== index).map(item => item.destinationStackCardId));
+          return <div key={index} className="grid gap-2 rounded-lg bg-canvas p-2 sm:grid-cols-[minmax(0,1fr)_minmax(8rem,.55fr)_auto]">
+            <Field label="Destination BIN" required><select required value={allocation.destinationStackCardId}
+              onChange={event => updateDestinationAllocation(index, { destinationStackCardId: event.target.value })}
+              className={selectClass}>
+              <option value="">{t("Select destination BIN")}</option>
+              {destinationCards.filter(card => !usedElsewhere.has(card._id) || card._id === allocation.destinationStackCardId)
+                .map(card => <option key={card._id} value={card._id}>{card.binNo}</option>)}
+            </select></Field>
+            <Field label={`Move Qty (${selectedQtyType || ""})`} required><input required type="number" min="0.001" step="any" value={allocation.qty}
+              onChange={event => updateDestinationAllocation(index, { qty: event.target.value })} className={inputClass}/></Field>
+            <button type="button" onClick={() => removeDestinationAllocation(index)} aria-label={t("Remove destination")}
+              className="grid h-11 w-11 place-items-center self-end rounded-lg border border-line text-red-600"><Trash2 size={16}/></button>
+          </div>;
+        })}
+        <div className="flex flex-wrap justify-between gap-2 rounded-lg bg-canvas px-3 py-2 text-xs">
+          <span>{t("Total Outward Qty")}: <strong>{fmt(transferQty || 0)} {selectedQtyType || ""}</strong></span>
+          <span>{t("Total Allocated")}: <strong>{fmt(allocationTotal)} {selectedQtyType || ""}</strong></span>
+          <span>{t("Remaining")}: <strong>{fmt(Math.max(0, (transferQty || 0) - allocationTotal))} {selectedQtyType || ""}</strong></span>
+        </div>
+        {destinationAllocations.length > 0 && !allocationComplete && <p role="alert" className="text-xs font-medium text-red-700">{t("Destination allocations must exactly match the Outward quantity.")}</p>}
+        {destinationAllocations.length === 0 && <p role="status" className="text-xs text-amber-700">{t("This transfer will remain pending until its destination BIN quantities are assigned through Inward.")}</p>}
+      </section>}
       {hasInvalidMovementQuantity
         ? <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">{t(type === "INWARD" ? INVALID_INWARD_QUANTITY : INVALID_OUTWARD_QUANTITY)}</p>
-        : type === "OUTWARD" && movementQuantity > available && values.qty && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">{t(INVALID_OUTWARD_QUANTITY)}</p>}
+        : type === "OUTWARD" && (transferAccounting?.balanceQtyDelta ?? movementQuantity) > available && values.qty && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">{t(INVALID_OUTWARD_QUANTITY)}</p>}
+      {transferAccountingError && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{t(transferAccountingError)}</p>}
       {!materials.length && values.plantCode && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{t("No active materials are set up for this plant.")}</p>}
       {type === "OPENING" && !ranges.length && values.plantCode && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{t("No BIN ranges are set up for this plant.")}</p>}
     </form>

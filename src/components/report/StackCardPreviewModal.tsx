@@ -75,7 +75,13 @@ export default function StackCardPreviewModal({ stackCardId, plantCode, binNo, m
         <div role="status" className="p-5 text-sm text-slate-600">{t("No matching Stack Cards found.")}</div>
       </> : <>
         {cards.some(card => !(card.material.packWeight > 0)) && <div role="status" className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-900 sm:px-5">{t("Pack Weight (KG) is not set for this material. Weight MT cannot be calculated; update it in Material Master.")}</div>}
-        <StackCardHtmlPreview data={cards} onClose={onClose}/>
+        <StackCardHtmlPreview
+          data={cards}
+          downloadUrl={stackCardId
+            ? `/api/reports/stack-card/pdf?${new URLSearchParams({ stackCardId, ...(purpose ? { purpose } : {}) }).toString()}`
+            : `/api/reports/stack-card/pdf?plantCode=${encodeURIComponent(plantCode || "")}&binNo=${encodeURIComponent(binNo || "")}&materialId=${encodeURIComponent(materialId || "")}`}
+          onClose={onClose}
+        />
       </>}
     </section>
   </div>;

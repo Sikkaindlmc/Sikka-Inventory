@@ -9,7 +9,8 @@ import { useI18n } from "@/i18n";
 
 function previousBalance(tx: Tx) {
   if (tx.isDeleted) return tx.balance;
-  return tx.balance - (tx.type === "OUTWARD" ? -tx.qty : tx.qty);
+  const movementQty = tx.balanceQtyDelta ?? tx.qty;
+  return tx.balance - (tx.type === "OUTWARD" ? -movementQty : movementQty);
 }
 
 function reference(tx: Tx, t: (key: string) => string) {

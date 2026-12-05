@@ -11,6 +11,10 @@ export function isInternalTransfer(transitType: string) {
   return transitType === "BIN to BIN Move" || transitType === "Raw to FG Move";
 }
 
+export function isBinToBinTransfer(transitType: string) {
+  return transitType === "BIN to BIN Move";
+}
+
 export function normalizeTransitType(value: string) {
   return value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
 }

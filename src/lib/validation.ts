@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isInternalTransfer } from "@/lib/transitType";
+import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, isInternalTransfer } from "@/lib/transitType";
 import { normalizeDuplicateValue } from "@/lib/duplicateValidation";
 
 export const loginSchema = z.object({
@@ -16,6 +16,11 @@ const movementInputSchema = z.object({
   requestId: z.string().regex(/^[a-fA-F0-9]{24}$/, "Invalid transaction request."),
   transitType: z.string().trim().min(1).max(100),
   qty: z.unknown(),
+  shortageKg: z.coerce.number().finite().min(0).optional().default(0),
+  destinationAllocations: z.array(z.object({
+    destinationStackCardId: z.string().regex(/^[a-fA-F0-9]{24}$/).transform(value => value.toLowerCase()),
+    qty: z.coerce.number().finite().positive()
+  }).strict()).max(100).optional().default([]),
   truckNo: z.string().trim().max(80).optional().default(""),
   documentNo: z.string().trim().max(80).optional().default(""),
   dateTime: z.coerce.date()
@@ -30,6 +35,14 @@ const movementInputSchema = z.object({
       code: z.ZodIssueCode.custom,
       message: input.type === "INWARD" ? INVALID_INWARD_QUANTITY : INVALID_OUTWARD_QUANTITY,
       path: ["qty"]
+    });
+  }
+  if ((input.shortageKg > 0 || input.destinationAllocations.length) &&
+      (input.type !== "OUTWARD" || !isBinToBinTransfer(input.transitType))) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Shortage and destination allocations are only allowed for a BIN to BIN Outward.",
+      path: ["transitType"]
     });
   }
 });

@@ -6,9 +6,8 @@ import { connectDB } from "@/lib/db";
 import { formatBinCode, parseBinCode } from "@/lib/binCode";
 import { isDuplicateKeyError, normalizePlantCode, stackCardDuplicateFields, STACK_CARD_DUPLICATE_MESSAGE } from "@/lib/duplicateValidation";
 import { BinRange, CategoryMaster, Material, Plant, StackCard, Transaction } from "@/lib/models";
-import { calculateRunningBalance, negativeBalanceDate } from "@/lib/stockCalc";
+import { calculateRunningBalance, calculateRunningWeight, negativeBalanceDate, negativeWeightDate } from "@/lib/stockCalc";
 import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
-import { weightMT } from "@/lib/weightCalc";
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter } from "@/lib/materialPlants";
 import { associatedTransactionFilter } from "@/lib/transactionDeletion";
@@ -38,8 +37,10 @@ async function getHandler(request: Request, context: Context) {
       Transaction.find(associatedTransactionFilter(stackCard, stackCard._id)).sort({ dateTime: 1, _id: 1 }).lean()
     ]);
     if (!plant || !material) throw new Error("Plant or material not found.");
-    const calculated = calculateRunningBalance(transactions).map(transaction => ({
-      ...transaction, balanceWeight: weightMT(transaction.balance, material.qtyType, material.packWeight)
+    const quantityRows = calculateRunningBalance(transactions);
+    const weightRows = calculateRunningWeight(transactions, material.qtyType, material.packWeight);
+    const calculated = quantityRows.map((transaction, index) => ({
+      ...transaction, balanceWeight: weightRows[index].balanceWeight
     }));
     return NextResponse.json({ stackCard, plant, material, rows: calculated, balance: calculated.at(-1)?.balance || 0 });
   } catch (error) { return apiError(error); }
@@ -168,6 +169,8 @@ async function patchHandler(request: Request, context: Context) {
         card.editHistory.push({ editedBy: editor, editedAt, previousValues: previousCardValues, newValues: newCardValues });
         const negativeAt = negativeBalanceDate(transactions);
         if (negativeAt) throw new Error(`This edit would make the running balance negative on ${new Date(negativeAt).toLocaleString("en-IN")}.`);
+        const negativeWeightAt = negativeWeightDate(transactions, material.qtyType, material.packWeight);
+        if (negativeWeightAt) throw new Error(`This edit would make the running weight negative on ${new Date(negativeWeightAt).toLocaleString("en-IN")}.`);
         await card.save({ session });
         updated = card;
       });

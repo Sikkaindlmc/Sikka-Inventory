@@ -1,35 +1,106 @@
+import { loadEnvConfig } from "@next/env";
 import mongoose from "mongoose";
+
+if (!process.env.MONGODB_URI || !process.env.MONGODB_DB) {
+  loadEnvConfig(process.cwd());
+}
 
 type CachedConnection = { conn: typeof mongoose | null; promise: Promise<typeof mongoose> | null };
 const globalForMongoose = globalThis as typeof globalThis & { mongooseCache?: CachedConnection };
 const cached = globalForMongoose.mongooseCache ?? { conn: null, promise: null };
 globalForMongoose.mongooseCache = cached;
 
+type MongoErrorDetail = { name?: string; code?: string | number; message?: string };
+
+function mongoErrorDetails(error: unknown): MongoErrorDetail[] {
+  const pending: unknown[] = [error];
+  const seen = new Set<object>();
+  const details: MongoErrorDetail[] = [];
+
+  while (pending.length && details.length < 20) {
+    const current = pending.shift();
+    if (!current || typeof current !== "object" || seen.has(current)) continue;
+    seen.add(current);
+
+    const record = current as Record<string, unknown>;
+    const detail: MongoErrorDetail = {};
+    if (typeof record.name === "string") detail.name = record.name;
+    if (typeof record.code === "string" || typeof record.code === "number") detail.code = record.code;
+    if (typeof record.message === "string") detail.message = record.message;
+    if (detail.name || detail.code !== undefined || detail.message) details.push(detail);
+
+    for (const key of ["cause", "reason", "error", "originalError"]) {
+      if (record[key] && typeof record[key] === "object") pending.push(record[key]);
+    }
+    if (record.servers instanceof Map) {
+      for (const server of Array.from(record.servers.values())) {
+        if (server && typeof server === "object" && "error" in server) {
+          pending.push((server as { error?: unknown }).error);
+        }
+      }
+    }
+  }
+  return details;
+}
+
+function mongoErrorText(error: unknown) {
+  return mongoErrorDetails(error)
+    .map(detail => [detail.name, detail.code, detail.message].filter(value => value !== undefined).join(" "))
+    .join(" | ");
+}
+
+function redactMongoUri(text: string, uri?: string) {
+  const withConfiguredUriRemoved = uri ? text.split(uri).join("[REDACTED_MONGODB_URI]") : text;
+  return withConfiguredUriRemoved.replace(/(mongodb(?:\+srv)?:\/\/)[^@\s/]+@/gi, "$1[REDACTED]@");
+}
+
 export function safeDatabaseErrorMessage(error: unknown) {
   const message = error instanceof Error ? error.message : "";
   const name = error instanceof Error ? error.name : "";
   if (name === "DatabaseConnectionError") return message;
-  if (/MONGODB_URI|MONGODB_DB|JWT_SECRET/.test(message)) return message;
-  if (/bad auth|authentication failed|authentication error/i.test(message) ||
-      (error && typeof error === "object" && "code" in error && [18, 8000].includes(Number(error.code)))) {
+  const diagnostic = mongoErrorText(error);
+  if (/MONGODB_URI|MONGODB_DB|JWT_SECRET/.test(diagnostic)) return message || "MongoDB configuration is incomplete.";
+  if (/IP address .*not allowed|not authorized from this IP|not in (?:the )?IP access list|IP.*not.*allow/i.test(diagnostic)) {
+    return "MongoDB Atlas rejected this server IP. Add the server's outbound IP in Atlas Network Access.";
+  }
+  if (/bad auth|authentication failed|authentication error/i.test(diagnostic) ||
+      mongoErrorDetails(error).some(detail => Number(detail.code) === 18)) {
     return "MongoDB authentication failed. Verify the Atlas database username and password.";
   }
-  if (/ENOTFOUND|getaddrinfo/i.test(`${name} ${message}`)) {
+  if (/ENOTFOUND|getaddrinfo/i.test(diagnostic)) {
     return "MongoDB Atlas hostname could not be resolved (ENOTFOUND). Check MONGODB_URI and DNS.";
   }
-  if (/IP address .*not allowed|not authorized from this IP|not in (?:the )?IP access list|IP.*not.*allow/i.test(message)) {
-    return "MongoDB Atlas rejected this client IP. Allow it in Atlas Network Access.";
-  }
-  if (/MongoParseError|URI malformed|must be percent-encoded/i.test(`${name} ${message}`)) {
+  if (/MongoParseError|URI malformed|must be percent-encoded|invalid percent-encoding/i.test(diagnostic)) {
     return "MongoDB URI is invalid. Replace the password placeholder and URL-encode special characters.";
   }
-  if (/ETIMEDOUT|server selection timed out/i.test(`${name} ${message}`)) {
+  if (/ETIMEDOUT|server selection timed out|connection timed out|connect timeout/i.test(diagnostic)) {
     return "MongoDB Atlas connection timed out. Check Atlas Network Access and cluster availability.";
   }
-  if (/Mongo|Mongoose|timeout|ECONNREFUSED|ETIMEDOUT|ENOTFOUND/i.test(`${name} ${message}`)) {
-    return "MongoDB Atlas is unreachable. Check the connection string and Atlas Network Access IP allowlist.";
+  if (/Mongo|Mongoose|timeout|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT|ENOTFOUND/i.test(`${name} ${diagnostic}`)) {
+    return "MongoDB connection failed. Check the Atlas URI, Network Access, DNS and cluster availability.";
   }
   return "MongoDB connection failed. Check .env.local and Atlas connection settings.";
+}
+
+export function isMongoConnectionFailure(error: unknown) {
+  return mongoErrorDetails(error).some(detail => {
+    const name = detail.name || "";
+    const errorText = `${detail.code || ""} ${detail.message || ""}`;
+    return /(?:Mongo|Mongoose)(?:ServerSelection|Network|NotConnected|TopologyClosed|Parse)Error/i.test(name) ||
+      /ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT|ENOTFOUND|server selection timed out|connection timed out|authentication failed|IP address .*not allowed|not authorized from this IP|not in (?:the )?IP access list|IP.*not.*allow/i.test(errorText) ||
+      Number(detail.code) === 18;
+  });
+}
+
+export function logMongoError(error: unknown) {
+  const uri = process.env.MONGODB_URI;
+  const details = mongoErrorDetails(error).map(detail => ({
+    ...detail,
+    message: detail.message ? redactMongoUri(detail.message, uri) : undefined
+  }));
+  console.error("[mongodb] Database operation failed:", details.length ? details : {
+    message: "MongoDB returned an unknown connection error."
+  });
 }
 
 function databaseConnectionError(message: string) {
@@ -63,7 +134,7 @@ export async function connectDB({ logSuccess = true }: { logSuccess?: boolean } 
       cached.promise = null;
       cached.conn = null;
       const safeMessage = safeDatabaseErrorMessage(error);
-      console.error(`MongoDB connection failed: ${safeMessage}`);
+      logMongoError(error);
       throw databaseConnectionError(safeMessage);
     });
   }

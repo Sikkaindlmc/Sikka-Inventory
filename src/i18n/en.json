@@ -35,6 +35,8 @@
   "Unable to sign out.": "Unable to sign out.",
   "Please sign in to continue.": "Please sign in to continue.",
   "You do not have permission to do that.": "You do not have permission to do that.",
+  "In Chrome, open the menu and choose Install app or Add to Home screen.": "In Chrome, open the menu and choose Install app or Add to Home screen.",
+  "PWA installation requires a secure HTTPS connection.": "PWA installation requires a secure HTTPS connection.",
   "Server not reachable. Please try again later.": "Server not reachable. Please try again later.",
   "Server error. Please try again later.": "Server error. Please try again later.",
   "Server error. Please try again.": "Server error. Please try again.",
@@ -218,6 +220,13 @@
   ,"Warehouse overview": "Warehouse overview"
   ,"Stock position as of the selected date.": "Stock position as of the selected date."
   ,"Material stock": "Material stock"
+  ,"Product Code": "Product Code"
+  ,"Product Name": "Product Name"
+  ,"Total Stock": "Total Stock"
+  ,"Export to Excel": "Export to Excel"
+  ,"Exporting…": "Exporting…"
+  ,"products": "products"
+  ,"Could not export the Stock Report.": "Could not export the Stock Report."
   ,"materials": "materials"
   ,"AS OF": "AS OF"
   ,"Good Stock": "Good Stock"

@@ -8,6 +8,7 @@ import { isDuplicateKeyError, normalizePlantCode, stackCardDuplicateFields, STAC
 import { BinRange, CategoryMaster, Material, Plant, StackCard, Transaction } from "@/lib/models";
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter } from "@/lib/materialPlants";
+import { stockBalanceAccumulators } from "@/lib/stockAggregation";
 
 const createSchema = z.object({
   plantCode: z.string().trim().min(1),
@@ -81,10 +82,7 @@ async function getHandler(request: Request) {
     const [balances, legacyBalances] = cards.length ? await Promise.all([
       Transaction.aggregate([
         { $match: { stackCardId: { $in: cards.map(card => card._id) }, isDeleted: { $ne: true } } },
-        { $group: {
-          _id: "$stackCardId",
-          balance: { $sum: { $cond: [{ $in: ["$type", ["OPENING", "INWARD"]] }, "$qty", { $multiply: ["$qty", -1] }] } }
-        } }
+        { $group: { _id: "$stackCardId", ...stockBalanceAccumulators() } }
       ]),
       Transaction.aggregate([
         { $match: {
@@ -99,7 +97,7 @@ async function getHandler(request: Request) {
         } },
         { $group: {
           _id: { plantCode: "$plantCode", binNo: "$binNo", materialId: "$materialId", category: "$category" },
-          balance: { $sum: { $cond: [{ $in: ["$type", ["OPENING", "INWARD"]] }, "$qty", { $multiply: ["$qty", -1] }] } }
+          ...stockBalanceAccumulators()
         } }
       ])
     ]) : [[], []];

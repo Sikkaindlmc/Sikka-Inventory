@@ -1,16 +1,12 @@
 "use client";
 import { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
-import { pdf } from "@react-pdf/renderer";
-import { fetcher } from "@/lib/client";
-import { notifyNativeDownload, saveDownload } from "@/lib/nativeDownloads";
+import { downloadFileFromUrl } from "@/lib/nativeDownloads";
 import { stackCardFileName } from "@/lib/stackCardFileName";
-import StackCardDocument from "@/components/report/StackCardDocument";
-import { StackCardData } from "@/types";
 
-type Props = { plantCode: string; binNo: string; materialId: string; disabled?: boolean };
+type Props = { plantCode: string; binNo: string; materialId: string; materialCode: string; disabled?: boolean };
 
-export default function StackCardDownloadButton({ plantCode, binNo, materialId, disabled = false }: Props) {
+export default function StackCardDownloadButton({ plantCode, binNo, materialId, materialCode, disabled = false }: Props) {
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState("");
 
@@ -19,13 +15,8 @@ export default function StackCardDownloadButton({ plantCode, binNo, materialId, 
     setError("");
     try {
       const query = new URLSearchParams({ plantCode, binNo, materialId });
-      const { items } = await fetcher<{ items: StackCardData[] }>(`/api/reports/stack-card?${query.toString()}`);
-      const firstCard = items[0];
-      if (!firstCard) throw new Error("No matching Stack Cards found.");
-      const blob = await pdf(<StackCardDocument data={items}/>).toBlob();
-      const fileName = stackCardFileName(firstCard.stackCard.plantCode, firstCard.stackCard.binNo, firstCard.material.materialCode);
-      const saved = await saveDownload(blob, fileName, "application/pdf");
-      notifyNativeDownload(saved, "Stack Card");
+      const fileName = stackCardFileName(plantCode, binNo, materialCode);
+      await downloadFileFromUrl(`/api/reports/stack-card/pdf?${query.toString()}`, fileName, "application/pdf");
     } catch (downloadError) {
       setError(downloadError instanceof Error ? downloadError.message : "PDF generation failed. Please try again.");
     } finally {

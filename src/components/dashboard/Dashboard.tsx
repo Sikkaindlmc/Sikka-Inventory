@@ -53,7 +53,7 @@ export default function Dashboard() {
         </button>)}
       {!isLoading && !error && data && !data.plantTotals.length && <p className="text-sm text-slate-500">{t("No active plants available.")}</p>}
     </div>
-    <StockTable rows={rows} date={date} loading={isLoading} error={error} page={page} pages={data?.pages || 1} totalRows={data?.totalRows || 0} onPage={setPage}/>
+    <StockTable rows={rows} date={date} plantCode={plantCode} loading={isLoading} error={error} page={page} pages={data?.pages || 1} totalRows={data?.totalRows || 0} onPage={setPage}/>
     {detailPlantCode && <BalanceStockDetailsModal plantCode={detailPlantCode} date={date} onClose={() => setDetailPlantCode("")}/>}
   </>;
 }

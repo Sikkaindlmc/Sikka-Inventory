@@ -35,6 +35,8 @@
   "Unable to sign out.": "साइन आउट नहीं हो पाया।",
   "Please sign in to continue.": "आगे बढ़ने के लिए साइन इन करें।",
   "You do not have permission to do that.": "आपको यह करने की अनुमति नहीं है।",
+  "In Chrome, open the menu and choose Install app or Add to Home screen.": "Chrome मेनू खोलें और Install app या Add to Home screen चुनें।",
+  "PWA installation requires a secure HTTPS connection.": "PWA इंस्टॉल करने के लिए सुरक्षित HTTPS कनेक्शन आवश्यक है।",
   "Server not reachable. Please try again later.": "सर्वर से कनेक्ट नहीं हो पाया। थोड़ी देर बाद फिर कोशिश करें।",
   "Server error. Please try again later.": "सर्वर में समस्या है। थोड़ी देर बाद फिर कोशिश करें।",
   "Server error. Please try again.": "सर्वर में समस्या है। फिर कोशिश करें।",
@@ -222,6 +224,13 @@
   ,"Warehouse overview": "वेयरहाउस सारांश"
   ,"Stock position as of the selected date.": "चुनी तारीख का स्टॉक।"
   ,"Material stock": "मटेरियल स्टॉक"
+  ,"Product Code": "प्रोडक्ट कोड"
+  ,"Product Name": "प्रोडक्ट का नाम"
+  ,"Total Stock": "कुल स्टॉक"
+  ,"Export to Excel": "Excel में एक्सपोर्ट करें"
+  ,"Exporting…": "एक्सपोर्ट हो रहा है…"
+  ,"products": "प्रोडक्ट"
+  ,"Could not export the Stock Report.": "स्टॉक रिपोर्ट एक्सपोर्ट नहीं हो सकी।"
   ,"materials": "मटेरियल"
   ,"AS OF": "तारीख"
   ,"Good Stock": "Good स्टॉक"

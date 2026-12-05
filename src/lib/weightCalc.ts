@@ -2,6 +2,10 @@ export function weightMT(quantity: number, qtyType: string, packWeightKg: number
   return qtyType === "MT" ? quantity : quantity * packWeightKg / 1000;
 }
 
+export function quantityKg(quantity: number, qtyType: string, packWeightKg: number) {
+  return qtyType === "MT" ? quantity * 1000 : quantity * packWeightKg;
+}
+
 export function convertQuantity(quantity: number, from: { qtyType: string; packWeight: number }, to: { qtyType: string; packWeight: number }) {
   if (from.qtyType === to.qtyType && from.packWeight === to.packWeight) return quantity;
   if (from.qtyType !== "MT" && from.packWeight <= 0) throw new Error("Cannot convert material quantities without a source pack weight.");

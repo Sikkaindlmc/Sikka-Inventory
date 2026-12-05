@@ -2,18 +2,16 @@
 
 import { useState } from "react";
 import { Capacitor } from "@capacitor/core";
-import { pdf } from "@react-pdf/renderer";
 import { Download, Printer } from "lucide-react";
 import { toast } from "sonner";
-import StackCardDocument from "@/components/report/StackCardDocument";
 import { splitStackCardRows, STACK_CARD_ROWS_PER_PAGE } from "@/lib/stackCardLayout";
 import { buildStackCardDisplayRows, STACK_CARD_COLUMNS } from "@/lib/stackCardDisplayRows";
 import { stackCardFileName } from "@/lib/stackCardFileName";
-import { notifyNativeDownload, saveDownload, usesWebShareForFiles } from "@/lib/nativeDownloads";
+import { downloadFileFromUrl, printCurrentPage, usesWebShareForFiles } from "@/lib/nativeDownloads";
 import { StackCardData } from "@/types";
 import { useI18n } from "@/i18n";
 
-type Props = { data: StackCardData[]; onClose: () => void };
+type Props = { data: StackCardData[]; downloadUrl: string; onClose: () => void };
 
 function MetaCell({ label, value, className = "" }: { label?: string; value: React.ReactNode; className?: string }) {
   return <div className={`stack-card-meta-cell ${className}`}>
@@ -22,7 +20,7 @@ function MetaCell({ label, value, className = "" }: { label?: string; value: Rea
   </div>;
 }
 
-export default function StackCardHtmlPreview({ data, onClose }: Props) {
+export default function StackCardHtmlPreview({ data, downloadUrl, onClose }: Props) {
   const { t } = useI18n();
   const [downloading, setDownloading] = useState(false);
 
@@ -34,9 +32,7 @@ export default function StackCardHtmlPreview({ data, onClose }: Props) {
       const fileName = firstCard
         ? stackCardFileName(firstCard.stackCard.plantCode, firstCard.stackCard.binNo, firstCard.material.materialCode)
         : "StackCard.pdf";
-      const blob = await pdf(<StackCardDocument data={data}/>).toBlob();
-      const saved = await saveDownload(blob, fileName, "application/pdf");
-      notifyNativeDownload(saved, "Stack Card");
+      await downloadFileFromUrl(downloadUrl, fileName, "application/pdf");
       return true;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "PDF download failed. Please try again.");
@@ -48,9 +44,9 @@ export default function StackCardHtmlPreview({ data, onClose }: Props) {
 
   function printOrDownload() {
     if (Capacitor.isNativePlatform()) {
-      void downloadPdf().then(saved => {
-        if (saved) toast.message("The Stack Card PDF is saved in Downloads. Open it to print.");
-      });
+      void printCurrentPage("Stack Card").catch(error =>
+        toast.error(error instanceof Error ? error.message : "Unable to open the print dialog.")
+      );
       return;
     }
     if (usesWebShareForFiles()) {
@@ -117,7 +113,7 @@ export default function StackCardHtmlPreview({ data, onClose }: Props) {
                 ] : Array.from({ length: STACK_CARD_COLUMNS.length }, () => "");
                 return <tr key={tx?._id ?? `${pageIndex}-${rowIndex}`} className={tx?.isDeleted ? "stack-card-preview-row-deleted" : undefined}>
                   {values.map((value, index) => <td key={STACK_CARD_COLUMNS[index].title}>
-                    {value && <span>{value}</span>}
+                    {value && <span className={index === 1 ? "whitespace-pre-line" : undefined}>{value}</span>}
                     {index === 1 && tx?.isDeleted && <small className="stack-card-deleted-note">Deleted</small>}
                   </td>)}
                 </tr>;

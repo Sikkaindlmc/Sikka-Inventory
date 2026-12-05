@@ -3,7 +3,7 @@ import mongoose, { Model, Schema } from "mongoose";
 export type TransactionAuditRecord = {
   transactionId: mongoose.Types.ObjectId;
   stackCardId?: mongoose.Types.ObjectId;
-  action: "EDIT" | "DELETE";
+  action: "EDIT" | "DELETE" | "TRANSFER";
   actor: { userId: mongoose.Types.ObjectId; fullName: string };
   occurredAt: Date;
   previousValues: Record<string, unknown>;
@@ -13,7 +13,7 @@ export type TransactionAuditRecord = {
 const schema = new Schema<TransactionAuditRecord>({
   transactionId: { type: Schema.Types.ObjectId, required: true },
   stackCardId: { type: Schema.Types.ObjectId, required: false },
-  action: { type: String, enum: ["EDIT", "DELETE"], required: true },
+  action: { type: String, enum: ["EDIT", "DELETE", "TRANSFER"], required: true },
   actor: {
     userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
     fullName: { type: String, required: true }

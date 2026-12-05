@@ -5,8 +5,9 @@ import { apiError, allowedPlantFilter, requireUser } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { BinRange, CategoryMaster, Material, Plant, StackCard, Transaction } from "@/lib/models";
 import { endOfLocalDay } from "@/lib/date";
-import { calculateRunningBalance } from "@/lib/stockCalc";
-import { weightMT } from "@/lib/weightCalc";
+import { calculateRunningBalance, calculateRunningWeight } from "@/lib/stockCalc";
+import { aggregateWeightMT, stockBalanceAccumulators } from "@/lib/stockAggregation";
+import { quantityKg } from "@/lib/weightCalc";
 import { parseBinCode } from "@/lib/binCode";
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter, materialPlantsFilter } from "@/lib/materialPlants";
@@ -36,12 +37,17 @@ async function getHandler(request: Request) {
         if (asOf) match.dateTime = { $lte: z.coerce.date().parse(asOf) };
         const [result] = await Transaction.aggregate([
           { $match: match },
-          { $group: {
-            _id: null,
-            available: { $sum: { $cond: [{ $in: ["$type", ["OPENING", "INWARD"]] }, "$qty", { $multiply: ["$qty", -1] }] } }
-          } }
+          { $group: { _id: null, ...stockBalanceAccumulators() } }
         ]);
-        return NextResponse.json({ available: result?.available || 0 });
+        const material = await Material.findById(stackCard.materialId).select("qtyType packWeight").lean();
+        if (!material) throw new Error("Stack Card material not found.");
+        const availableWeightKg = result
+          ? quantityKg(result.weightBalanceQty || 0, material.qtyType, material.packWeight) + (result.explicitWeightKg || 0)
+          : 0;
+        return NextResponse.json({
+          available: result?.balance || 0,
+          availableWeightKg
+        });
       }
 
       const materialCodes = plantCode ? [plantCode] : user.role === "admin" ? [] : user.accessPlants;
@@ -78,19 +84,22 @@ async function getHandler(request: Request) {
       const offset = z.coerce.number().int().min(-840).max(840).parse(url.searchParams.get("timezoneOffset") || "0");
       const end = endOfLocalDay(date, offset);
       const category = url.searchParams.get("category") || "";
-      if (!materialId || !category) throw new Error("Select a material and category.");
-      if (!mongoose.Types.ObjectId.isValid(materialId)) throw new Error("Choose a valid material.");
-      const categoryCardFilter = { ...plantFilter, plantCode, materialId: new mongoose.Types.ObjectId(materialId) };
+      const materialIds = (url.searchParams.get("materialIds") || materialId || "")
+        .split(",").map(value => value.trim()).filter(Boolean);
+      if (!materialIds.length || !category) throw new Error("Select a material and category.");
+      if (materialIds.some(id => !mongoose.Types.ObjectId.isValid(id))) throw new Error("Choose a valid material.");
+      const objectIds = materialIds.map(id => new mongoose.Types.ObjectId(id));
+      const categoryCardFilter = { ...plantFilter, plantCode, materialId: { $in: objectIds } };
       const [cards, transactionGroups, plant] = await Promise.all([
         StackCard.find(categoryCardFilter).lean(),
         Transaction.aggregate([
-          { $match: { ...plantFilter, plantCode, materialId: new mongoose.Types.ObjectId(materialId), isDeleted: { $ne: true }, dateTime: { $lte: end } } },
+          { $match: { ...plantFilter, plantCode, materialId: { $in: objectIds }, isDeleted: { $ne: true }, dateTime: { $lte: end } } },
           { $group: {
             _id: {
               stackCardId: { $ifNull: ["$stackCardId", null] },
               plantCode: "$plantCode", binNo: "$binNo", materialId: "$materialId", category: "$category"
             },
-            balance: { $sum: { $cond: [{ $in: ["$type", ["OPENING", "INWARD"]] }, "$qty", { $multiply: ["$qty", -1] }] } }
+            ...stockBalanceAccumulators()
           } }
         ]),
         Plant.findOne({ ...plantFilter, plantCode }).select("_id").lean()
@@ -98,9 +107,9 @@ async function getHandler(request: Request) {
       if (!plant) throw new Error("Plant not found.");
       const [categoryRecords, materials] = await Promise.all([
         CategoryMaster.find({ plantId: plant._id }).select("_id plantId categoryName historicalNames status").lean(),
-        Material.findById(materialId).select("qtyType packWeight").lean()
+        Material.find({ _id: { $in: objectIds } }).select("qtyType packWeight").lean()
       ]);
-      if (!materials) throw new Error("Material not found.");
+      if (!materials.length) throw new Error("Material not found.");
       const balances = buildStackCardCategoryBalances(
         cards,
         transactionGroups,
@@ -133,9 +142,9 @@ async function getHandler(request: Request) {
         Transaction.find({ stackCardId: stackCard._id }).sort({ dateTime: 1, _id: 1 }).lean()
       ]);
       if (!plant || !material) throw new Error("Plant or material not found.");
-      const rows = calculateRunningBalance(transactions).map(tx => ({
-        ...tx, balanceWeight: weightMT(tx.balance, material.qtyType, material.packWeight)
-      }));
+      const quantityRows = calculateRunningBalance(transactions);
+      const weightRows = calculateRunningWeight(transactions, material.qtyType, material.packWeight);
+      const rows = quantityRows.map((tx, index) => ({ ...tx, balanceWeight: weightRows[index].balanceWeight }));
       const balance = rows.at(-1)?.balance || 0;
       return NextResponse.json({ stackCard, plant, material, rows, balance });
     }
@@ -167,7 +176,7 @@ async function getHandler(request: Request) {
             stackCardId: { $ifNull: ["$stackCardId", null] },
             plantCode: "$plantCode", binNo: "$binNo", materialId: "$materialId", category: "$category"
           },
-          balance: { $sum: { $cond: [{ $in: ["$type", ["OPENING", "INWARD"]] }, "$qty", { $multiply: ["$qty", -1] }] } }
+          ...stockBalanceAccumulators()
         } }
       ]),
       Plant.findOne({ ...plantFilter, plantCode }).select("_id").lean()
@@ -204,7 +213,7 @@ async function getHandler(request: Request) {
       const current = grouped.get(key);
       if (current) {
         current.quantity += stock.balance;
-        current.weightMT += weightMT(stock.balance, material.qtyType, material.packWeight);
+        current.weightMT += aggregateWeightMT(stock.weightBalanceQty, stock.explicitWeightKg, material.qtyType, material.packWeight);
       } else {
         grouped.set(key, {
           plantCode: stock.card.plantCode,
@@ -214,7 +223,7 @@ async function getHandler(request: Request) {
           qtyType: material.qtyType,
           category: stock.categoryName,
           quantity: stock.balance,
-          weightMT: weightMT(stock.balance, material.qtyType, material.packWeight),
+          weightMT: aggregateWeightMT(stock.weightBalanceQty, stock.explicitWeightKg, material.qtyType, material.packWeight),
           binPrefix: stock.card.binPrefix || "",
           binSequence: stock.card.binSequence || 0
         });

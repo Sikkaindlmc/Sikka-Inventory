@@ -3,7 +3,13 @@ import { StackCardData } from "@/types";
 import { splitStackCardRows, STACK_CARD_ROWS_PER_PAGE } from "@/lib/stackCardLayout";
 import { buildStackCardDisplayRows, STACK_CARD_COLUMNS } from "@/lib/stackCardDisplayRows";
 
-Font.register({ family: "Kalam", src: "/fonts/Kalam-Regular.ttf" });
+let registeredKalamFontSource = "";
+
+export function registerStackCardFont(source = "/fonts/Kalam-Regular.ttf") {
+  if (registeredKalamFontSource === source) return;
+  Font.register({ family: "Kalam", src: source });
+  registeredKalamFontSource = source;
+}
 
 const styles = StyleSheet.create({
   page: { paddingTop: 16, paddingBottom: 18, paddingHorizontal: 20, fontFamily: "Helvetica", color: "#000000", backgroundColor: "#ffffff" },
