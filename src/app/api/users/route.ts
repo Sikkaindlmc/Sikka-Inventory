@@ -71,7 +71,11 @@ async function patchHandler(request: Request) {
       ...(input.categoryPermissions !== undefined ? { categoryPermissions: input.categoryPermissions } : {})
     };
     if (input.password) update.passwordHash = await bcrypt.hash(input.password, 12);
-    const item = await User.findOneAndUpdate({ _id: input.id, role: "sub-user" }, { $set: update }, { new: true }).select("fullName username accessPages accessPlants categoryPermissions");
+    const updateOperation = {
+      $set: update,
+      ...(input.password ? { $inc: { authVersion: 1 } } : {})
+    };
+    const item = await User.findOneAndUpdate({ _id: input.id, role: "sub-user" }, updateOperation, { new: true }).select("fullName username accessPages accessPlants categoryPermissions");
     if (!item) throw new Error("User not found.");
     return NextResponse.json({ item });
   } catch (error) { return apiError(error); }

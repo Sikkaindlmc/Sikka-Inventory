@@ -2,6 +2,17 @@ import { translateForCurrentLanguage } from "@/i18n";
 
 type ApiEnvelope<T> = { success: boolean; message: string; data: T | null; code?: string };
 
+export class ApiRequestError extends Error {
+  constructor(message: string, readonly status?: number) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
+
+export function isUnauthorizedError(error: unknown): error is ApiRequestError {
+  return error instanceof ApiRequestError && error.status === 401;
+}
+
 function friendlyFailure(status: number) {
   if (status === 401) return "Your session has expired. Please sign in again.";
   if (status === 403) return "You do not have permission to do that.";
@@ -15,7 +26,7 @@ export async function apiRequest<T = unknown>(url: string, init?: RequestInit): 
   try {
     response = await fetch(url, init);
   } catch {
-    throw new Error(translateForCurrentLanguage("Server not reachable. Please check your connection and try again."));
+    throw new ApiRequestError(translateForCurrentLanguage("Server not reachable. Please check your connection and try again."));
   }
 
   let payload: unknown;
@@ -24,7 +35,7 @@ export async function apiRequest<T = unknown>(url: string, init?: RequestInit): 
     payload = text ? JSON.parse(text) : null;
   } catch {
     const message = friendlyFailure(response.status);
-    throw new Error(translateForCurrentLanguage(message));
+    throw new ApiRequestError(translateForCurrentLanguage(message), response.status);
   }
 
   const envelope = payload && typeof payload === "object" && "success" in payload
@@ -33,11 +44,11 @@ export async function apiRequest<T = unknown>(url: string, init?: RequestInit): 
   if (envelope) {
     if (!response.ok || !envelope.success) {
       const translatedMessage = translateForCurrentLanguage(envelope.message);
-      if (translatedMessage !== envelope.message) throw new Error(translatedMessage);
+      if (translatedMessage !== envelope.message) throw new ApiRequestError(translatedMessage, response.status);
       const translated = envelope.code ? translateForCurrentLanguage(envelope.code) : "";
-      throw new Error(translated && translated !== envelope.code
+      throw new ApiRequestError(translated && translated !== envelope.code
         ? translated
-        : envelope.message || friendlyFailure(response.status));
+        : envelope.message || friendlyFailure(response.status), response.status);
     }
     return envelope.data as T;
   }
@@ -46,7 +57,7 @@ export async function apiRequest<T = unknown>(url: string, init?: RequestInit): 
     const legacy = payload && typeof payload === "object" && "error" in payload
       ? String(payload.error)
       : friendlyFailure(response.status);
-    throw new Error(translateForCurrentLanguage(legacy));
+    throw new ApiRequestError(translateForCurrentLanguage(legacy), response.status);
   }
   return payload as T;
 }

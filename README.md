@@ -25,6 +25,8 @@ Mobile-first ERP inventory management built with Next.js App Router, Tailwind CS
 
 The seed command is safe to repeat: it skips an existing admin unless you explicitly pass `npm run seed:admin -- --reset` to replace that admin's password. It also seeds the default quantity types and the Good, Damage and Rejection categories. Do not commit `.env.local`.
 
+Signed-in sessions use an HTTP-only persistent cookie with a one-year lifetime. Closing the browser or device does not sign a user out; users sign out with the Sign out button. Keep the same `JWT_SECRET` across deployments so existing sessions remain valid. An administrator password reset, account deletion/deactivation, or role change invalidates that user's existing session.
+
 ### Login troubleshooting
 
 If sign-in reports a server error, confirm `.env.local` contains `MONGODB_URI`, `MONGODB_DB`, and a `JWT_SECRET` of at least 32 characters. URL-encode special characters in the MongoDB password and allow the server's IP in Atlas Network Access. The API logs only safe configuration/database diagnostics and returns JSON to the browser.

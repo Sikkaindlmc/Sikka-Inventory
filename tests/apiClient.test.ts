@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { apiRequest } from "../src/lib/apiClient";
+import { apiRequest, isUnauthorizedError } from "../src/lib/apiClient";
 import { apiErrorResponse } from "../src/lib/apiResponse";
 import { translate } from "../src/i18n";
 
@@ -13,21 +13,33 @@ test("API client turns non-JSON and API error responses into friendly messages",
   const originalFetch = globalThis.fetch;
   try {
     globalThis.fetch = async () => new Response("Internal Server Error", { status: 500 });
-    await assert.rejects(apiRequest("/api/auth/login"), { message: "Server error. Please try again." });
+    await assert.rejects(apiRequest("/api/auth/login"), error => {
+      assert.equal((error as Error).message, "Server error. Please try again.");
+      assert.equal(isUnauthorizedError(error), false);
+      return true;
+    });
 
     globalThis.fetch = async () => new Response(JSON.stringify({
       success: false,
       message: "Invalid username or password",
       data: null
     }), { status: 401, headers: { "Content-Type": "application/json" } });
-    await assert.rejects(apiRequest("/api/auth/login"), { message: "Invalid username or password" });
+    await assert.rejects(apiRequest("/api/auth/login"), error => {
+      assert.equal((error as Error).message, "Invalid username or password");
+      assert.equal(isUnauthorizedError(error), true);
+      return true;
+    });
 
     globalThis.fetch = async () => new Response(JSON.stringify({
       success: false,
       message: "Server not reachable. Please try again later.",
       data: null
     }), { status: 503, headers: { "Content-Type": "application/json" } });
-    await assert.rejects(apiRequest("/api/auth/login"), { message: "Server not reachable. Please try again later." });
+    await assert.rejects(apiRequest("/api/auth/login"), error => {
+      assert.equal((error as Error).message, "Server not reachable. Please try again later.");
+      assert.equal(isUnauthorizedError(error), false);
+      return true;
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }

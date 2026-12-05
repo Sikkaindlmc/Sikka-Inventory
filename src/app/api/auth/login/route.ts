@@ -28,7 +28,8 @@ async function postHandler(request: Request) {
     }
     await createSession({
       id: String(user._id), fullName: user.fullName, username: user.username,
-      role: user.role, accessPages: user.accessPages, accessPlants: user.accessPlants
+      role: user.role, accessPages: user.accessPages, accessPlants: user.accessPlants,
+      authVersion: user.authVersion ?? 0
     });
     return NextResponse.json({ success: true, message: "Signed in successfully." });
   } catch (error) {

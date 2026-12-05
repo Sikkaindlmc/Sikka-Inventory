@@ -13,7 +13,7 @@ import { useI18n } from "@/i18n";
 import UserAvatar from "@/components/layout/UserAvatar";
 
 export default function AppLayout({ children }: { children: ReactNode }) {
-  const { user, error, isLoading } = useAuth();
+  const { user, isUnauthorized, mutate } = useAuth();
   const { t, setLanguage } = useI18n();
   const router = useRouter();
   const pathname = usePathname();
@@ -22,20 +22,22 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     if (user?.language) setLanguage(user.language);
   }, [setLanguage, user?.language]);
   useEffect(() => {
-    if (!isLoading && (error || !user)) {
-      void api("/api/auth/logout", "POST").catch(() => {
-        toast.error(t("Session expired. Unable to clear the session right now."));
-      }).finally(() => router.replace("/login"));
+    if (isUnauthorized) {
+      router.replace("/login");
       return;
     }
     if (user && pathname !== "/" && !allowedLinks(user).some(link => pathname.startsWith(link.path))) router.replace("/forbidden");
-  }, [error, isLoading, pathname, router, user]);
+  }, [isUnauthorized, pathname, router, user]);
   if (!user) return <div className="min-h-screen animate-pulse bg-canvas p-6"><div className="h-14 rounded-xl bg-white"/><div className="mt-8 h-64 rounded-2xl bg-white"/></div>;
   async function logout() {
-    try { await api("/api/auth/logout", "POST"); router.replace("/login"); }
+    try {
+      await api("/api/auth/logout", "POST");
+      await mutate(undefined, { revalidate: false });
+      router.replace("/login");
+    }
     catch (err) { toast.error(err instanceof Error ? err.message : t("Unable to sign out.")); }
   }
-  return <div className="min-h-screen bg-canvas"><Sidebar user={user}/>
+  return <div className="min-h-screen bg-canvas"><Sidebar user={user} onLogout={() => { void logout(); }}/>
     {drawer && <div className="no-print fixed inset-0 z-50 bg-black/35 lg:hidden" onClick={() => setDrawer(false)}><div className="flex h-full w-[min(84vw,320px)] flex-col bg-white shadow-2xl" onClick={event => event.stopPropagation()}>
       <div className="flex items-center justify-between border-b border-line"><Brand/><button className="mr-3 grid h-11 w-11 place-items-center rounded-xl" onClick={() => setDrawer(false)} aria-label={t("Close menu")}><X size={20}/></button></div>
       <nav className="flex-1 space-y-1 px-3 py-5">{allowedLinks(user).map(item => { const Icon = item.icon; return <button key={item.path} onClick={() => { setDrawer(false); router.push(item.path); }} className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-slate-600"><Icon size={18}/>{t(item.title)}</button>; })}</nav>

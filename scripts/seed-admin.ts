@@ -39,6 +39,7 @@ async function seedAdmin() {
 
   if (existing && resetPassword) {
     existing.passwordHash = await bcrypt.hash(password, 12);
+    existing.authVersion = (existing.authVersion || 0) + 1;
     existing.fullName = fullName;
     existing.role = "admin";
     existing.accessPages = adminPages;
