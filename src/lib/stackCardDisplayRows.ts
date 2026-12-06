@@ -3,20 +3,22 @@ import { weightMT } from "@/lib/weightCalc";
 
 export const STACK_CARD_COLUMNS = [
   { title: "Date", width: "9%" },
-  { title: "Transit Type", width: "11%" },
-  { title: "Opening", width: "10%" },
-  { title: "Inward Qty", width: "10%" },
-  { title: "Outward Qty", width: "10%" },
-  { title: "Truck No.", width: "12%" },
-  { title: "Balance Qty", width: "12%" },
-  { title: "Weight MT", width: "10%" },
-  { title: "Supervisor", width: "16%" }
+  { title: "Transit Type", width: "10%" },
+  { title: "Opening", width: "8%" },
+  { title: "Inward Qty", width: "8%" },
+  { title: "Outward Qty", width: "8%" },
+  { title: "Truck No.", width: "9%" },
+  { title: "Document No.", width: "16%" },
+  { title: "Balance Qty", width: "9%" },
+  { title: "Weight MT", width: "8%" },
+  { title: "Supervisor", width: "15%" }
 ] as const;
 
 export type StackCardDisplayRow = {
   tx: Tx;
   date: string;
   transitType: string;
+  documentNo: string;
   opening: string;
   inward: string;
   outward: string;
@@ -34,6 +36,26 @@ export function formatStackCardQty(value: number) {
   return Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 3 });
 }
 
+function formatStackCardDocumentNo(tx: Tx) {
+  const documentNo = tx.documentNo || "";
+  if (tx.transitType !== "BIN to BIN Move") return documentNo;
+
+  if (tx.type === "INWARD" && documentNo && !/\(\s*[\d,.]+\s*\)\s*$/.test(documentNo)) {
+    return `${documentNo} (${formatStackCardQty(tx.qty)})`;
+  }
+
+  if (tx.type !== "OUTWARD" || !documentNo.startsWith("TO BIN - ")) return documentNo;
+  const body = documentNo.slice("TO BIN - ".length);
+  const pendingMatch = body.match(/\s*·\s*PENDING\s+(.+)$/i);
+  const destinationText = pendingMatch ? body.slice(0, pendingMatch.index).trim() : body;
+  const destinations = Array.from(destinationText.matchAll(/([A-Z]*\d+)\s*\(([^()]*)\)/gi));
+  if (!destinations.length) return documentNo;
+
+  const lines = destinations.map(match => `TO BIN - ${match[1]} (${match[2].trim()})`);
+  if (pendingMatch) lines.push(`PENDING ${pendingMatch[1]}`);
+  return lines.join("\n");
+}
+
 export function buildStackCardDisplayRows(rows: Tx[], qtyType: string, packWeight: number): StackCardDisplayRow[] {
   let previousBalance = 0;
   return rows.map(tx => {
@@ -43,9 +65,8 @@ export function buildStackCardDisplayRows(rows: Tx[], qtyType: string, packWeigh
     return {
       tx,
       date: formatStackCardDate(tx.dateTime),
-      transitType: `${tx.transitType || (tx.type === "OPENING" ? "Opening" : tx.type === "INWARD" ? "Inward" : "Outward")}${
-        tx.transitType === "BIN to BIN Move" && tx.documentNo ? `\n${tx.documentNo}` : ""
-      }`,
+      transitType: tx.transitType || (tx.type === "OPENING" ? "Opening" : tx.type === "INWARD" ? "Inward" : "Outward"),
+      documentNo: formatStackCardDocumentNo(tx),
       opening: formatStackCardQty(opening),
       inward: tx.type === "INWARD" ? formatStackCardQty(tx.qty) : "",
       outward: tx.type === "OUTWARD" ? formatStackCardQty(tx.qty) : "",

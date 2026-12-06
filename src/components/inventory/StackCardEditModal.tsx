@@ -10,6 +10,7 @@ import { Material, StackCard } from "@/types";
 import Modal from "@/components/common/Modal";
 import Field, { inputClass, selectClass } from "@/components/common/Field";
 import { useI18n } from "@/i18n";
+import { openingQuantitySchema } from "@/lib/openingQuantity";
 
 type StackCardCategoryOption = { _id: string; name: string };
 const MISSING_CATEGORY_VALUE = "__missing_category__";
@@ -81,6 +82,11 @@ export default function StackCardEditModal({ card, onClose, onSaved }: { card: S
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
+    const openingQty = openingQuantitySchema.safeParse(values.openingQty);
+    if (!openingQty.success) {
+      setError(t("Enter a valid opening quantity of 0 or more."));
+      return;
+    }
     if (!selectedCategory) {
       setError(t("Category is required."));
       return;
@@ -96,7 +102,7 @@ export default function StackCardEditModal({ card, onClose, onSaved }: { card: S
         plantCode: values.plantCode,
         binNo: values.binNo,
         categoryId: selectedCategory._id,
-        openingQty: Number(values.openingQty),
+        openingQty: openingQty.data,
         openingDateTime: new Date(values.openingDateTime).toISOString()
       });
       toast.success(t("Stack Card updated."));
@@ -111,6 +117,7 @@ export default function StackCardEditModal({ card, onClose, onSaved }: { card: S
   const canSave = Boolean(
     selectedPlant &&
     values.binNo.trim() &&
+    openingQuantitySchema.safeParse(values.openingQty).success &&
     selectedCategory &&
     categoriesLoaded &&
     !categoryError &&
@@ -166,7 +173,7 @@ export default function StackCardEditModal({ card, onClose, onSaved }: { card: S
         {t("No category found for this plant. Please add it in Data Master > Category Master.")}{" "}
         <Link href="/data-master?tab=category" onClick={onClose} className="font-semibold underline">{t("Open Category Master")}</Link>
       </p>}
-      <Field label={`Opening Qty (${card.qtyType})`} required><input required min="0.001" step="any" type="number" value={values.openingQty} onChange={event => setValues({ ...values, openingQty: event.target.value })} className={inputClass}/></Field>
+      <Field label={`Opening Qty (${card.qtyType})`} required><input required min="0" step="any" type="number" value={values.openingQty} onChange={event => { setValues({ ...values, openingQty: event.target.value }); setError(""); }} className={inputClass}/></Field>
       <Field label="Opening Date and Time" required><input required type="datetime-local" value={values.openingDateTime} onChange={event => setValues({ ...values, openingDateTime: event.target.value })} className={inputClass}/></Field>
       {error && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
     </form>

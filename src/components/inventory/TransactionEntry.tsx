@@ -14,6 +14,7 @@ import Modal from "@/components/common/Modal";
 import Field, { inputClass, selectClass } from "@/components/common/Field";
 import { STACK_CARD_DUPLICATE_MESSAGE } from "@/lib/duplicateValidation";
 import { isMaterialAssignedToPlant } from "@/lib/materialPlants";
+import { openingQuantitySchema } from "@/lib/openingQuantity";
 import { useI18n } from "@/i18n";
 
 type StackCardCategoryOption = { _id: string; name: string };
@@ -207,6 +208,10 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting.current) return;
+    if (type === "OPENING" && !openingQuantitySchema.safeParse(values.qty).success) {
+      toast.error(t("Enter a valid opening quantity of 0 or more."));
+      return;
+    }
     if (type !== "OPENING") {
       if (!configuredTransitType) { toast.error(t("Select a Transit Type configured for this plant, material and inventory type.")); return; }
       const quantity = Number(values.qty);
@@ -289,7 +294,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   const hasInvalidMovementQuantity = type !== "OPENING" && Boolean(values.qty) && (!Number.isFinite(movementQuantity) || movementQuantity <= 0);
   const canSave = Boolean(values.plantCode && values.binNo) &&
     (type === "OPENING"
-      ? Boolean(values.materialId && !categoryOptionsLoading && !categoryOptionsError && categoryOptions.length)
+      ? Boolean(values.materialId && !categoryOptionsLoading && !categoryOptionsError && categoryOptions.length && openingQuantitySchema.safeParse(values.qty).success)
       : Boolean(selectedCard && !cardsLoading)) &&
     (type === "OPENING" || (configuredTransitType && Number.isFinite(movementQuantity) && movementQuantity > 0)) &&
     !busy &&
@@ -385,7 +390,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
           {!transitTypesLoading && !transitTypeError && selectedCard && !transitTypes.length && <p role="status" className="mt-1 text-xs text-amber-700">{t("No Transit Type found. Add it in Data Master")}</p>}
         </Field>}
         <Field label={type === "OPENING" ? "Opening Stock Qty" : `${type === "INWARD" ? "Inward" : "Outward"} Qty`} required>
-          <input required type="number" min="0.001" step="any" value={values.qty} onChange={e => { e.currentTarget.setCustomValidity(""); set("qty", e.target.value); }} onInvalid={e => e.currentTarget.setCustomValidity(t(type === "INWARD" ? INVALID_INWARD_QUANTITY : type === "OUTWARD" ? INVALID_OUTWARD_QUANTITY : "Enter an opening quantity greater than zero."))} className={inputClass}/>
+          <input required type="number" min={type === "OPENING" ? "0" : "0.001"} step="any" value={values.qty} onChange={e => { e.currentTarget.setCustomValidity(""); set("qty", e.target.value); }} onInvalid={type === "OPENING" ? undefined : e => e.currentTarget.setCustomValidity(t(type === "INWARD" ? INVALID_INWARD_QUANTITY : INVALID_OUTWARD_QUANTITY))} className={inputClass}/>
         </Field>
         {type === "OUTWARD" && binTransfer && <Field label="Shortage KG">
           <input type="number" min="0" step="any" value={shortageKg} onChange={event => {

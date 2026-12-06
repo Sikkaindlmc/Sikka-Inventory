@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Download, Printer } from "lucide-react";
 import { toast } from "sonner";
-import { splitStackCardRows, STACK_CARD_ROWS_PER_PAGE } from "@/lib/stackCardLayout";
+import { formatStackCardPageSerial, splitStackCardRows, STACK_CARD_ROWS_PER_PAGE } from "@/lib/stackCardLayout";
 import { buildStackCardDisplayRows, STACK_CARD_COLUMNS } from "@/lib/stackCardDisplayRows";
 import { stackCardFileName } from "@/lib/stackCardFileName";
 import { downloadFileFromUrl, printCurrentPage, usesWebShareForFiles } from "@/lib/nativeDownloads";
@@ -58,6 +58,11 @@ export default function StackCardHtmlPreview({ data, downloadUrl, onClose }: Pro
     window.print();
   }
 
+  const pages = data.flatMap(card => {
+    const rows = buildStackCardDisplayRows(card.rows, card.material.qtyType, card.material.packWeight);
+    return splitStackCardRows(rows, STACK_CARD_ROWS_PER_PAGE).map(pageRows => ({ card, pageRows }));
+  });
+
   return <div className="stack-card-preview">
     <header className="stack-card-preview-toolbar no-print">
       <div className="min-w-0">
@@ -75,10 +80,7 @@ export default function StackCardHtmlPreview({ data, downloadUrl, onClose }: Pro
       </div>
     </header>
     <div className="stack-card-preview-scroll" aria-label={t("Stack Card preview pages")}>
-      {data.flatMap(card => {
-        const rows = buildStackCardDisplayRows(card.rows, card.material.qtyType, card.material.packWeight);
-        const pages = splitStackCardRows(rows, STACK_CARD_ROWS_PER_PAGE);
-        return pages.map((pageRows, pageIndex) => <article className="stack-card-sheet" key={`${card.stackCard._id}-${pageIndex}`}>
+      {pages.map(({ card, pageRows }, pageIndex) => <article className="stack-card-sheet" key={`${card.stackCard._id}-${pageIndex}`}>
           <div className="stack-card-meta-grid stack-card-meta-first">
             <MetaCell value={<div className="flex items-center justify-center gap-1"><img src={card.plant.companyLogo || "/logo.jpg"} alt="" className="h-4 w-4 object-contain"/><span className="font-bold underline">Stack Card</span></div>} className="stack-card-meta-company"/>
             <MetaCell label="Company Name" value=""/>
@@ -109,20 +111,25 @@ export default function StackCardHtmlPreview({ data, downloadUrl, onClose }: Pro
                 const tx = row?.tx;
                 const values = row ? [
                   row.date, row.transitType, row.opening, row.inward, row.outward,
-                  tx.truckNo, row.balance, row.weightMT, tx.createdBy.fullName
+                  tx.truckNo, row.documentNo, row.balance, row.weightMT, tx.createdBy.fullName
                 ] : Array.from({ length: STACK_CARD_COLUMNS.length }, () => "");
                 return <tr key={tx?._id ?? `${pageIndex}-${rowIndex}`} className={tx?.isDeleted ? "stack-card-preview-row-deleted" : undefined}>
                   {values.map((value, index) => <td key={STACK_CARD_COLUMNS[index].title}>
-                    {value && <span className={index === 1 ? "whitespace-pre-line" : undefined}>{value}</span>}
+                    {value && <span
+                      className={index === 1 || index === 6 ? "stack-card-ledger-multiline" : undefined}
+                      style={index === 1 || index === 6 ? { fontSize: `${Math.min(0.82, 2.2 / value.split("\n").length)}cqw` } : undefined}
+                    >{value}</span>}
                     {index === 1 && tx?.isDeleted && <small className="stack-card-deleted-note">Deleted</small>}
                   </td>)}
                 </tr>;
               })}
             </tbody>
           </table>
-          <footer className="stack-card-preview-footer">This Stack Card digitally generated consider as Original</footer>
-        </article>);
-      })}
+          <footer className="stack-card-preview-footer">
+            <span>This Stack Card digitally generated consider as Original</span>
+            <span>{formatStackCardPageSerial(pageIndex + 1, pages.length)}</span>
+          </footer>
+        </article>)}
     </div>
   </div>;
 }

@@ -29,14 +29,14 @@ Signed-in sessions use an HTTP-only persistent cookie with a one-year lifetime. 
 
 ### Login troubleshooting
 
-If sign-in reports a server error, confirm `.env.local` contains `MONGODB_URI`, `MONGODB_DB`, and a `JWT_SECRET` of at least 32 characters. Next.js loads the root `.env.local` at startup; restart `npm run dev` after changing it. The shared database helper also loads the root environment for standalone scripts. URL-encode special characters in the MongoDB password and allow the server's IP in Atlas Network Access. The API logs redacted underlying database diagnostics and returns safe, specific guidance to the browser.
+If sign-in reports a server error, confirm `.env.local` contains `MONGODB_URI`, `MONGODB_DB`, and a `JWT_SECRET` of at least 32 characters. Next.js loads the root `.env.local` at startup; restart `npm run dev` after changing it. The shared database helper also loads the root environment for standalone scripts. URL-encode special characters in the MongoDB password, do not put a colon or port in the hostname of a `mongodb+srv://` URI, and allow the server's IP in Atlas Network Access. Login failures are logged on the server with URI credentials redacted; the browser receives only a generic server error for infrastructure failures.
 
 ## MongoDB Atlas
 
 1. Create a MongoDB project and cluster. Use a replica-set-enabled Atlas cluster because outward stock checks use transactions.
 2. Create a database user with a strong password. URL-encode special characters in the password used in the connection URI.
 3. Configure Network Access for the intended deployment. For production, prefer Vercel Static Egress or another restricted egress setup over a permanent `0.0.0.0/0` rule.
-4. Copy the Atlas driver URI, replace the username and password placeholders, omit the database path, and set it as `MONGODB_URI`. URL-encode special characters in the password. Set `MONGODB_DB=Sikka_inventory` separately.
+4. Copy the Atlas driver URI, replace the username and password placeholders, omit the database path, and set it as `MONGODB_URI`. URL-encode special characters in the password and do not put a colon or port in the `mongodb+srv://` hostname. Set `MONGODB_DB=Sikka_inventory` separately.
 5. No manual collections or migrations are required. Mongoose creates collections and compound indexes on first use.
 6. Run `npm run db:init` to create every model collection and synchronize its indexes. The command can be repeated safely.
 
@@ -48,7 +48,7 @@ Collections: users, plants, materials, binranges, qtytypes, categories, transact
 2. Set the project root to the repository root. Vercel detects the Next.js framework and uses `npm run build`.
 3. Add `MONGODB_URI`, `MONGODB_DB`, and `JWT_SECRET` to Vercel Project Settings → Environment Variables for Production (and Preview only if needed). Replace the URI's `<db_username>` and `<db_password>` placeholders with the Atlas database user's credentials, URL-encode special characters in the password, and do not include a database path. For the first admin seed, also set `ADMIN_FULLNAME`, `ADMIN_USERNAME`, and `ADMIN_PASSWORD`.
 4. Deploy. The application stores no uploaded files on disk; plant logos are resized to JPEG and stored as base64 in MongoDB.
-5. To seed the first admin against production, run the seed script from a trusted local environment with the production values in `.env.local`; the script skips an existing admin unless `--reset` is passed.
+5. To seed the first admin against production, run the seed script from a trusted local environment with the production values exported as environment variables; these take precedence over `.env.local`. The script skips an existing admin unless `--reset` is passed.
 
    ```sh
    npm run seed:admin

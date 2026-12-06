@@ -7,7 +7,7 @@ import { Category } from "../src/models/Category";
 import { QtyType } from "../src/models/QtyType";
 import { User } from "../src/models/User";
 
-dotenv.config({ path: path.resolve(process.cwd(), ".env.local"), override: true });
+dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
 
 const defaultCategories = ["Good", "Damage", "Rejection"];
 const defaultQtyTypes = ["MT", "Box", "Bag", "CAN", "Drum", "Pcs"];

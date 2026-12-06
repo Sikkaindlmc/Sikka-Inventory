@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { Model } from "mongoose";
+import mongoose, { type Model } from "mongoose";
 import { User } from "../src/models/User";
 import { Plant } from "../src/models/Plant";
 import { Material } from "../src/models/Material";
@@ -53,4 +53,43 @@ test("models target the intended collections and declare their indexes", () => {
   assert.equal(hasIndex(StockLock, { _id: 1 }, true), false);
   assert.ok(Transaction.schema.path("remarks"));
   assert.equal(TransactionAudit.schema.path("stackCardId").isRequired, false);
+});
+
+test("Stack Card and opening transaction models accept zero and reject negative quantities", () => {
+  const id = new mongoose.Types.ObjectId();
+  const card = new StackCard({
+    plantCode: "P01",
+    binNo: "B01",
+    binNoNormalized: "B01",
+    binPrefix: "B",
+    binSequence: 1,
+    materialCodeNormalized: "M01",
+    categoryNormalized: "GOOD",
+    materialId: id,
+    category: "Good",
+    qtyType: "Bag",
+    openingQty: 0,
+    openingDateTime: new Date(),
+    createdBy: { id, fullName: "Admin" }
+  });
+  assert.equal(card.validateSync(), undefined);
+  card.openingQty = -1;
+  assert.ok(card.validateSync()?.errors.openingQty);
+
+  const opening = new Transaction({
+    type: "OPENING",
+    stackCardId: id,
+    plantCode: "P01",
+    binNo: "B01",
+    binPrefix: "B",
+    binSequence: 1,
+    materialId: id,
+    category: "Good",
+    qty: 0,
+    dateTime: new Date(),
+    createdBy: { userId: id, fullName: "Admin" }
+  });
+  assert.equal(opening.validateSync(), undefined);
+  opening.qty = -1;
+  assert.ok(opening.validateSync()?.errors.qty);
 });

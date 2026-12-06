@@ -9,13 +9,14 @@ import { BinRange, CategoryMaster, Material, Plant, StackCard, Transaction } fro
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter } from "@/lib/materialPlants";
 import { stockBalanceAccumulators } from "@/lib/stockAggregation";
+import { openingQuantitySchema } from "@/lib/openingQuantity";
 
 const createSchema = z.object({
   plantCode: z.string().trim().min(1),
   binNo: z.string().trim().regex(/^[A-Za-z]*[0-9]+$/),
   materialId: z.string().min(1),
   categoryId: z.string().min(1),
-  openingQty: z.coerce.number().positive("Opening quantity must be greater than zero."),
+  openingQty: openingQuantitySchema,
   openingDateTime: z.coerce.date()
 });
 

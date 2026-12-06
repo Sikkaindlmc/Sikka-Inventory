@@ -128,6 +128,9 @@ test("MongoDB connection diagnostics classify nested Atlas errors accurately", (
 
   const networkTimeout = Object.assign(new Error("connection timed out"), { name: "MongoNetworkTimeoutError" });
   assert.match(safeDatabaseErrorMessage(networkTimeout), /connection timed out/i);
+
+  const srvPortError = Object.assign(new Error("mongodb+srv URI cannot have port number"), { name: "MongoParseError" });
+  assert.match(safeDatabaseErrorMessage(srvPortError), /cannot include a port or colon in the hostname/i);
 });
 
 test("nested MongoDB transaction failures preserve their diagnostic API response", async () => {

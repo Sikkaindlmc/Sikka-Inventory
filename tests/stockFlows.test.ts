@@ -1,5 +1,9 @@
+import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import React from "react";
+import { renderToBuffer } from "@react-pdf/renderer";
+import StackCardDocument, { registerStackCardFont } from "../src/components/report/StackCardDocument";
 import { calculateRunningBalance, calculateRunningWeight, categoryTotals, checkOutwardTimeline, negativeBalanceDate } from "../src/lib/stockCalc";
 import { allocateTransferWeight, calculateBinTransfer, validateBinTransferAllocations } from "../src/lib/binTransfer";
 import { convertQuantity, weightMT } from "../src/lib/weightCalc";
@@ -18,14 +22,36 @@ import {
   associatedTransactionFilter, assertTransactionDeleteAccess, assertTransactionDeleteAdmin, assertTransactionEditAccess, countRelatedMovements,
   transactionDeleteConfirmationSchema, transactionLockKey
 } from "../src/lib/transactionDeletion";
-import { splitStackCardRows } from "../src/lib/stackCardLayout";
-import { buildStackCardDisplayRows } from "../src/lib/stackCardDisplayRows";
-import type { Tx } from "../src/types";
+import { formatStackCardPageSerial, splitStackCardRows, STACK_CARD_ROWS_PER_PAGE } from "../src/lib/stackCardLayout";
+import { buildStackCardDisplayRows, STACK_CARD_COLUMNS } from "../src/lib/stackCardDisplayRows";
+import type { StackCardData, Tx } from "../src/types";
 import { normalizePlantCode, plantCodeMatchPattern, stackCardDuplicateFields } from "../src/lib/duplicateValidation";
 import type { SessionUser } from "../src/lib/auth";
 import { movementSchema, stackCardMatchesMovementSelection } from "../src/lib/validation";
 import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, normalizeTransitType, TRANSIT_TYPES } from "../src/lib/transitType";
 import { isProfilePhotoMimeType, isProfilePhotoSizeAllowed, MAX_PROFILE_PHOTO_BYTES } from "../src/lib/profileImage";
+import { openingQuantitySchema } from "../src/lib/openingQuantity";
+
+test("opening quantity accepts zero and rejects empty, non-numeric and negative values", () => {
+  for (const value of [0, "0", "0.25"]) {
+    assert.equal(openingQuantitySchema.safeParse(value).success, true);
+  }
+  for (const value of ["", " ", "invalid", "-0.01", Number.NaN, Number.POSITIVE_INFINITY, null]) {
+    assert.equal(openingQuantitySchema.safeParse(value).success, false);
+  }
+});
+
+test("zero opening balance supports inward quantity and weight without negative stock", () => {
+  const transactions = [
+    { _id: "opening", type: "OPENING" as const, qty: 0, dateTime: "2026-04-01T10:00:00Z" },
+    { _id: "inward", type: "INWARD" as const, qty: 4, dateTime: "2026-04-02T10:00:00Z" }
+  ];
+  assert.deepEqual(calculateRunningBalance(transactions).map(row => row.balance), [0, 4]);
+  assert.deepEqual(calculateRunningWeight(transactions, "Bag", 25).map(row => row.balanceWeight), [0, 0.1]);
+  assert.throws(() => checkOutwardTimeline(0, [
+    { _id: "outward", type: "OUTWARD" as const, qty: 1, dateTime: "2026-04-03T10:00:00Z" }
+  ], "outward"), /exceeds available stock/i);
+});
 
 test("opening, inward and outward produce a reproducible running stack balance", () => {
   const rows = calculateRunningBalance([
@@ -66,16 +92,68 @@ test("deleted transactions stay visible but do not alter running balances", () =
   assert.equal(negativeBalanceDate(rows), null);
 });
 
-test("stack card PDF pagination keeps 16 ruled rows per landscape page", () => {
-  const pages = splitStackCardRows(Array.from({ length: 26 }, (_, index) => index));
-  assert.deepEqual(pages.map(page => page.length), [16, 10]);
+test("Stack Card pagination fills pages of 20 rows and serializes page numbers", () => {
+  assert.equal(STACK_CARD_ROWS_PER_PAGE, 20);
+  assert.deepEqual(splitStackCardRows(Array.from({ length: 2 }, (_, index) => index)).map(page => page.length), [2]);
+  assert.deepEqual(splitStackCardRows(Array.from({ length: 20 }, (_, index) => index)).map(page => page.length), [20]);
+  assert.deepEqual(splitStackCardRows(Array.from({ length: 61 }, (_, index) => index)).map(page => page.length), [20, 20, 20, 1]);
+  assert.equal(formatStackCardPageSerial(1, 10), "Page 01 of 10");
+  assert.equal(formatStackCardPageSerial(5, 26), "Page 05 of 26");
+});
+
+test("Stack Card columns include Document No. in the requested position", () => {
+  assert.deepEqual(STACK_CARD_COLUMNS.map(column => column.title), [
+    "Date", "Transit Type", "Opening", "Inward Qty", "Outward Qty",
+    "Truck No.", "Document No.", "Balance Qty", "Weight MT", "Supervisor"
+  ]);
+});
+
+test("Stack Card PDF renders two rows, a full page and 61 rows as 1, 1 and 4 A4 pages", async () => {
+  registerStackCardFont(path.resolve(process.cwd(), "public", "fonts", "Kalam-Regular.ttf"));
+  const pageCounts: number[] = [];
+
+  for (const rowCount of [2, 20, 61]) {
+    const data = {
+      stackCard: { _id: "card-1", plantCode: "P01", binNo: "B01", category: "Good" },
+      plant: { _id: "plant-1", companyName: "SIKKA", plantAddress: "Industrial Area" },
+      material: { materialCode: "M01", materialName: "Test material", qtyType: "Bag", packWeight: 50 },
+      balance: rowCount,
+      rows: Array.from({ length: rowCount }, (_, index) => ({
+        _id: `tx-${index}`,
+        type: index === 0 ? "OPENING" : "INWARD",
+        qty: 1,
+        balance: index + 1,
+        balanceWeight: (index + 1) * 0.05,
+        dateTime: "2026-04-01T10:00:00Z",
+        transitType: index === 0 ? "" : "STO",
+        truckNo: "",
+        documentNo: "",
+        createdBy: { fullName: "Supervisor" },
+        isDeleted: false
+      } as Tx))
+    } as StackCardData;
+    const pdf = await renderToBuffer(React.createElement(StackCardDocument, { data }));
+    const pdfText = pdf.toString("latin1");
+    const pageCount = pdfText.match(/\/Count\s+(\d+)/)?.[1];
+    assert.ok(pageCount, "PDF should include a page tree count");
+    pageCounts.push(Number(pageCount));
+    const mediaBoxes = Array.from(pdfText.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g));
+    assert.ok(mediaBoxes.length, "PDF should define its page dimensions");
+    for (const mediaBox of mediaBoxes) {
+      assert.ok(Number(mediaBox[1]) > Number(mediaBox[2]), "PDF pages should be landscape");
+      assert.ok(Math.abs(Number(mediaBox[1]) - 841.89) < 1, "PDF pages should use A4 landscape width");
+      assert.ok(Math.abs(Number(mediaBox[2]) - 595.28) < 1, `PDF page height was ${mediaBox[2]}pt; boxes were ${mediaBoxes.map(box => `${box[1]}x${box[2]}`).join(", ")}`);
+    }
+  }
+
+  assert.deepEqual(pageCounts, [1, 1, 4]);
 });
 
 test("Stack Card HTML and PDF share row values, weights, dates and deleted entries", () => {
   const rows: Tx[] = [
     { _id: "open", type: "OPENING", qty: 100, balance: 100, dateTime: "2026-04-01T10:00:00Z", transitType: "", createdBy: { fullName: "Supervisor" } } as Tx,
-    { _id: "in", type: "INWARD", qty: 25, balance: 125, dateTime: "2026-04-02T10:00:00Z", transitType: "STO", createdBy: { fullName: "Supervisor" } } as Tx,
-    { _id: "deleted", type: "OUTWARD", qty: 10, balance: 115, dateTime: "2026-04-03T10:00:00Z", transitType: "Customer", createdBy: { fullName: "Supervisor" }, isDeleted: true } as Tx
+    { _id: "in", type: "INWARD", qty: 25, balance: 125, dateTime: "2026-04-02T10:00:00Z", transitType: "STO", documentNo: "IN-25", createdBy: { fullName: "Supervisor" } } as Tx,
+    { _id: "deleted", type: "OUTWARD", qty: 10, balance: 115, dateTime: "2026-04-03T10:00:00Z", transitType: "Customer", documentNo: "OUT-10", createdBy: { fullName: "Supervisor" }, isDeleted: true } as Tx
   ];
   const displayRows = buildStackCardDisplayRows(rows, "Box", 1);
   assert.deepEqual(displayRows.map(row => [row.opening, row.inward, row.outward, row.balance, row.weightMT]), [
@@ -85,6 +163,8 @@ test("Stack Card HTML and PDF share row values, weights, dates and deleted entri
   ]);
   assert.equal(displayRows[0].date, "01-Apr-2026");
   assert.equal(displayRows[1].transitType, "STO");
+  assert.equal(displayRows[1].documentNo, "IN-25");
+  assert.equal(displayRows[2].documentNo, "OUT-10");
   assert.equal(displayRows[2].tx.isDeleted, true);
 });
 
@@ -93,23 +173,25 @@ test("Stack Card ledger rows show BIN transfer endpoints, shortage and physical 
     {
       _id: "out", type: "OUTWARD", qty: 5, balanceQtyDelta: 6, balance: 14, balanceWeight: 0.83,
       weightKg: 170, shortageKg: 80, dateTime: "2026-04-02T10:00:00Z",
-      transitType: "BIN to BIN Move", documentNo: "TO BIN - B02 (5)", truckNo: "LOSS - 80 KG",
+      transitType: "BIN to BIN Move", documentNo: "TO BIN - B02 (5), B03 (2) · PENDING 1", truckNo: "LOSS - 80 KG",
       createdBy: { fullName: "Supervisor" }
     } as Tx,
     {
-      _id: "in", type: "INWARD", qty: 5, balance: 5, balanceWeight: 0.17,
+      _id: "in", type: "INWARD", qty: 6, balance: 5, balanceWeight: 0.17,
       weightKg: 170, dateTime: "2026-04-02T10:00:00Z",
       transitType: "BIN to BIN Move", documentNo: "FROM BIN - B01", truckNo: "",
       createdBy: { fullName: "Supervisor" }
     } as Tx
   ];
   const displayRows = buildStackCardDisplayRows(rows, "Bag", 50);
-  assert.match(displayRows[0].transitType, /TO BIN - B02/);
+  assert.equal(displayRows[0].transitType, "BIN to BIN Move");
+  assert.equal(displayRows[0].documentNo, "TO BIN - B02 (5)\nTO BIN - B03 (2)\nPENDING 1");
   assert.equal(displayRows[0].outward, "5");
   assert.equal(displayRows[0].balance, "14");
   assert.equal(displayRows[0].weightMT, "0.83");
   assert.equal(displayRows[0].tx.truckNo, "LOSS - 80 KG");
-  assert.match(displayRows[1].transitType, /FROM BIN - B01/);
+  assert.equal(displayRows[1].transitType, "BIN to BIN Move");
+  assert.equal(displayRows[1].documentNo, "FROM BIN - B01 (6)");
   assert.equal(displayRows[1].weightMT, "0.17");
 });
 

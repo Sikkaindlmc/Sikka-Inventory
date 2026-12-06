@@ -1,6 +1,7 @@
+import React from "react";
 import { Document, Font, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import { StackCardData } from "@/types";
-import { splitStackCardRows, STACK_CARD_ROWS_PER_PAGE } from "@/lib/stackCardLayout";
+import { formatStackCardPageSerial, splitStackCardRows, STACK_CARD_ROWS_PER_PAGE } from "@/lib/stackCardLayout";
 import { buildStackCardDisplayRows, STACK_CARD_COLUMNS } from "@/lib/stackCardDisplayRows";
 
 let registeredKalamFontSource = "";
@@ -12,16 +13,16 @@ export function registerStackCardFont(source = "/fonts/Kalam-Regular.ttf") {
 }
 
 const styles = StyleSheet.create({
-  page: { paddingTop: 16, paddingBottom: 18, paddingHorizontal: 20, fontFamily: "Helvetica", color: "#000000", backgroundColor: "#ffffff" },
+  page: { paddingTop: 17, paddingBottom: 22, paddingHorizontal: 23, fontFamily: "Helvetica", color: "#000000", backgroundColor: "#ffffff" },
   metaRow: { width: "100%", flexDirection: "row", borderLeftWidth: 0.7, borderTopWidth: 0.7, borderColor: "#000000" },
   metaCell: { height: 24, justifyContent: "center", alignItems: "center", paddingHorizontal: 3, borderRightWidth: 0.7, borderBottomWidth: 0.7, borderColor: "#000000" },
-  firstMetaRow: { height: 24 },
-  secondMetaRow: { height: 25 },
-  thirdMetaRow: { height: 25 },
+  firstMetaRow: { height: 21 },
+  secondMetaRow: { height: 22 },
+  thirdMetaRow: { height: 23 },
   labelCell: { backgroundColor: "#d9e2f3" },
   companyNameCell: { backgroundColor: "#cfe2f3" },
   materialMetaRow: { backgroundColor: "#d9d9d9" },
-  logoTitle: { height: 30, width: "100%", flexDirection: "row", justifyContent: "center", alignItems: "center" },
+  logoTitle: { height: 21, width: "100%", flexDirection: "row", justifyContent: "center", alignItems: "center" },
   logo: { width: 17, height: 17, objectFit: "contain", marginRight: 4 },
   logoFallback: { width: 17, marginRight: 4, fontSize: 17, fontWeight: 700, textAlign: "center" },
   title: { fontSize: 10, fontWeight: 700, textDecoration: "underline" },
@@ -29,17 +30,18 @@ const styles = StyleSheet.create({
   metaValue: { fontSize: 8, fontWeight: 700, textAlign: "center" },
   companyValue: { fontSize: 7.3, lineHeight: 1.15 },
   table: { width: "100%", borderLeftWidth: 0.7, borderTopWidth: 0.7, borderColor: "#000000" },
-  tableHeader: { height: 25, flexDirection: "row", backgroundColor: "#fce4d6" },
+  tableHeader: { height: 21, flexDirection: "row", backgroundColor: "#fce4d6" },
   headerCell: { justifyContent: "center", alignItems: "center", paddingHorizontal: 2, borderRightWidth: 0.7, borderBottomWidth: 0.7, borderColor: "#000000" },
   headerText: { fontSize: 7.2, fontWeight: 700, textAlign: "center" },
-  row: { height: 25, flexDirection: "row", position: "relative" },
+  row: { height: 22.5, flexDirection: "row", position: "relative" },
   deletedRow: { opacity: 0.58 },
-  cell: { height: 25, justifyContent: "center", alignItems: "center", paddingHorizontal: 2, borderRightWidth: 0.7, borderBottomWidth: 0.7, borderColor: "#000000", overflow: "hidden" },
-  value: { fontFamily: "Kalam", color: "#15358f", fontSize: 9, lineHeight: 1.05, textAlign: "center" },
+  cell: { height: 22.5, justifyContent: "center", alignItems: "center", paddingHorizontal: 2, borderRightWidth: 0.7, borderBottomWidth: 0.7, borderColor: "#000000", overflow: "hidden" },
+  value: { fontFamily: "Kalam", color: "#15358f", fontSize: 9, lineHeight: 1, textAlign: "center" },
   deletedNote: { fontSize: 5, lineHeight: 1, color: "#64748b", textAlign: "center" },
   strike: { position: "absolute", left: 0, right: 0, top: 12, borderTopWidth: 1.2, borderColor: "#15358f", transform: "rotate(-0.2deg)" },
-  footer: { position: "absolute", left: 20, right: 20, bottom: 5, alignItems: "center" },
-  footerText: { fontSize: 7, textAlign: "center" }
+  footer: { position: "absolute", left: 23, right: 23, bottom: 7, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  footerText: { fontSize: 7, textAlign: "left" },
+  pageSerial: { fontSize: 7, textAlign: "right" }
 });
 
 function variation(id: string, field: number) {
@@ -56,7 +58,9 @@ function variation(id: string, field: number) {
 }
 function Handwriting({ value, id, field }: { value: string; id: string; field: number }) {
   const tilt = variation(id, field);
-  return <Text wrap={false} style={[styles.value, { marginTop: tilt.shift, fontSize: tilt.fontSize, opacity: tilt.opacity, transform: `rotate(${tilt.rotation}deg)` }]}>{value}</Text>;
+  const lineCount = value.split("\n").length;
+  const fontSize = lineCount > 2 ? Math.max(4.5, 18 / lineCount) : tilt.fontSize;
+  return <Text wrap={false} style={[styles.value, { marginTop: tilt.shift, fontSize, opacity: tilt.opacity, transform: `rotate(${tilt.rotation}deg)` }]}>{value}</Text>;
 }
 function PaperRow({ row }: { row?: ReturnType<typeof buildStackCardDisplayRows>[number] }) {
   const tx = row?.tx;
@@ -67,6 +71,7 @@ function PaperRow({ row }: { row?: ReturnType<typeof buildStackCardDisplayRows>[
     row.inward,
     row.outward,
     tx!.truckNo,
+    row.documentNo,
     row.balance,
     row.weightMT,
     tx!.createdBy.fullName
@@ -89,11 +94,12 @@ function MetaCell({ children, width, style }: { children: React.ReactNode; width
 export default function StackCardDocument({ data }: { data: StackCardData | StackCardData[] }) {
   const cards = Array.isArray(data) ? data : [data];
   const firstCard = cards[0];
+  const pages = cards.flatMap(card => {
+    const rows = buildStackCardDisplayRows(card.rows, card.material.qtyType, card.material.packWeight);
+    return splitStackCardRows(rows, STACK_CARD_ROWS_PER_PAGE).map(pageRows => ({ card, pageRows }));
+  });
   return <Document title={firstCard ? `Stack Card ${firstCard.stackCard.binNo}` : "Stack Card"} author="Sikka Inventory">
-    {cards.flatMap(card => {
-      const rows = buildStackCardDisplayRows(card.rows, card.material.qtyType, card.material.packWeight);
-      const pages = splitStackCardRows(rows, STACK_CARD_ROWS_PER_PAGE);
-      return pages.map((pageRows, pageIndex) => <Page key={`${card.stackCard._id}-${pageIndex}`} size="A4" orientation="landscape" style={styles.page} wrap={false}>
+    {pages.map(({ card, pageRows }, pageIndex) => <Page key={`${card.stackCard._id}-${pageIndex}`} size="A4" orientation="landscape" style={styles.page}>
         <View style={[styles.metaRow, styles.firstMetaRow]}>
           <MetaCell width="12%" style="companyNameCell">
             <View style={styles.logoTitle}>
@@ -124,8 +130,10 @@ export default function StackCardDocument({ data }: { data: StackCardData | Stac
           <View style={styles.tableHeader}>{STACK_CARD_COLUMNS.map(column => <View key={column.title} style={[styles.headerCell, { width: column.width }]}><Text style={styles.headerText}>{column.title}</Text></View>)}</View>
           {Array.from({ length: STACK_CARD_ROWS_PER_PAGE }, (_, rowIndex) => <PaperRow key={pageIndex * STACK_CARD_ROWS_PER_PAGE + rowIndex} row={pageRows[rowIndex]}/>)}
         </View>
-        <View style={styles.footer}><Text style={styles.footerText}>This Stack Card digitally generated consider as Original</Text></View>
-      </Page>);
-    })}
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>This Stack Card digitally generated consider as Original</Text>
+          <Text style={styles.pageSerial}>{formatStackCardPageSerial(pageIndex + 1, pages.length)}</Text>
+        </View>
+      </Page>)}
   </Document>;
 }

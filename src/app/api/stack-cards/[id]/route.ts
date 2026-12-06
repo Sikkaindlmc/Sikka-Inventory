@@ -12,13 +12,14 @@ import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter } from "@/lib/materialPlants";
 import { associatedTransactionFilter } from "@/lib/transactionDeletion";
 import { hasPlantAccess } from "@/lib/permissions";
+import { openingQuantitySchema } from "@/lib/openingQuantity";
 
 type Context = { params: { id: string } };
 const editSchema = z.object({
   plantCode: z.string().trim().min(1),
   binNo: z.string().trim().regex(/^[A-Za-z]*[0-9]+$/).optional(),
   categoryId: z.string().regex(/^[a-f\d]{24}$/i),
-  openingQty: z.coerce.number().positive().optional(),
+  openingQty: openingQuantitySchema.optional(),
   openingDateTime: z.coerce.date().optional()
 }).strict().refine(value => Object.keys(value).length > 0, "Provide at least one stack card change.");
 

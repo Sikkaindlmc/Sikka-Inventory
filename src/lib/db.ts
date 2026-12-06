@@ -63,6 +63,9 @@ export function safeDatabaseErrorMessage(error: unknown) {
   if (/IP address .*not allowed|not authorized from this IP|not in (?:the )?IP access list|IP.*not.*allow/i.test(diagnostic)) {
     return "MongoDB Atlas rejected this server IP. Add the server's outbound IP in Atlas Network Access.";
   }
+  if (/mongodb\+srv URI cannot have port number/i.test(diagnostic)) {
+    return "MongoDB SRV connection strings cannot include a port or colon in the hostname. Copy the Atlas SRV URI and put database credentials before the @ sign.";
+  }
   if (/bad auth|authentication failed|authentication error/i.test(diagnostic) ||
       mongoErrorDetails(error).some(detail => Number(detail.code) === 18)) {
     return "MongoDB authentication failed. Verify the Atlas database username and password.";
@@ -71,7 +74,7 @@ export function safeDatabaseErrorMessage(error: unknown) {
     return "MongoDB Atlas hostname could not be resolved (ENOTFOUND). Check MONGODB_URI and DNS.";
   }
   if (/MongoParseError|URI malformed|must be percent-encoded|invalid percent-encoding/i.test(diagnostic)) {
-    return "MongoDB URI is invalid. Replace the password placeholder and URL-encode special characters.";
+    return "MongoDB URI is invalid. Verify its format and URL-encode special characters in the password.";
   }
   if (/ETIMEDOUT|server selection timed out|connection timed out|connect timeout/i.test(diagnostic)) {
     return "MongoDB Atlas connection timed out. Check Atlas Network Access and cluster availability.";
@@ -98,8 +101,12 @@ export function logMongoError(error: unknown) {
     ...detail,
     message: detail.message ? redactMongoUri(detail.message, uri) : undefined
   }));
-  console.error("[mongodb] Database operation failed:", details.length ? details : {
-    message: "MongoDB returned an unknown connection error."
+  const stack = error instanceof Error
+    ? redactMongoUri(error.stack || error.message, uri)
+    : undefined;
+  console.error("[mongodb] Database operation failed:", {
+    details: details.length ? details : [{ message: "MongoDB returned an unknown connection error." }],
+    stack
   });
 }
 

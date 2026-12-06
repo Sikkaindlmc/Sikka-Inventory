@@ -1,11 +1,18 @@
 import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
-import { connectDB, isMongoConnectionFailure } from "@/lib/db";
+import { connectDB } from "@/lib/db";
 import { User } from "@/lib/models";
 import { createSession } from "@/lib/auth";
 import { loginSchema } from "@/lib/validation";
-import { apiErrorResponse } from "@/lib/apiResponse";
+
+function logLoginError(error: unknown) {
+  const uri = process.env.MONGODB_URI;
+  const stack = error instanceof Error ? error.stack || error.message : String(error);
+  const redacted = (uri ? stack.split(uri).join("[REDACTED_MONGODB_URI]") : stack)
+    .replace(/(mongodb(?:\+srv)?:\/\/)[^@\s/]+@/gi, "$1[REDACTED]@");
+  console.error("[auth/login] Request failed:", redacted);
+}
 
 async function postHandler(request: Request) {
   let body: ReturnType<typeof loginSchema.parse>;
@@ -34,15 +41,8 @@ async function postHandler(request: Request) {
     });
     return NextResponse.json({ success: true, message: "Signed in successfully." });
   } catch (error) {
-    if (error instanceof Error && (
-      error.name === "DatabaseConnectionError" ||
-      /MONGODB_(?:URI|DB)|JWT_SECRET/.test(error.message) ||
-      isMongoConnectionFailure(error)
-    )) {
-      return apiErrorResponse(error);
-    }
-    console.error("[auth/login] Request failed:", error instanceof Error ? error.name : "UnknownError");
-    return NextResponse.json({ success: false, message: "Server error. Please try again later." }, { status: 500 });
+    logLoginError(error);
+    return NextResponse.json({ success: false, message: "Server error" }, { status: 500 });
   }
 }
 
