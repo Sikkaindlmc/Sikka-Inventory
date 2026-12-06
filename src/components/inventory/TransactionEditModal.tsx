@@ -33,7 +33,6 @@ export default function TransactionEditModal({ transaction, options, onClose, on
   const [values, setValues] = useState({
     plantCode: transaction.plantCode,
     materialId: currentMaterialId,
-    category: transaction.category,
     dateTime: localDateTime(transaction.dateTime),
     qty: String(transaction.qty),
     transitType: transaction.transitType || "",
@@ -73,17 +72,12 @@ export default function TransactionEditModal({ transaction, options, onClose, on
 
   function choosePlant(plantCode: string) {
     setQuantityChanged(false);
-    setValues(current => ({ ...current, plantCode, materialId: "", category: "" }));
+    setValues(current => ({ ...current, plantCode, materialId: "" }));
   }
 
   function chooseMaterial(materialId: string) {
-    const material = materials.find(item => item._id === materialId);
     setQuantityChanged(false);
-    setValues(current => ({
-      ...current,
-      materialId,
-      category: material?.category.includes(current.category) ? current.category : material?.category[0] || ""
-    }));
+    setValues(current => ({ ...current, materialId }));
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -97,7 +91,6 @@ export default function TransactionEditModal({ transaction, options, onClose, on
       const payload: Record<string, unknown> = {};
       if (values.plantCode !== transaction.plantCode) payload.plantCode = values.plantCode;
       if (values.materialId !== currentMaterialId) payload.materialId = values.materialId;
-      if (values.category !== transaction.category) payload.category = values.category;
       const dateTime = new Date(values.dateTime);
       if (dateTime.getTime() !== new Date(transaction.dateTime).getTime()) payload.dateTime = dateTime.toISOString();
       if (quantityChanged) payload.qty = Number(values.qty);
@@ -116,11 +109,10 @@ export default function TransactionEditModal({ transaction, options, onClose, on
     finally { setBusy(false); }
   }
 
-  return <Modal title={t("Edit {type} entry", { type: t(transaction.type) })} subtitle={`${transaction.plantCode} · ${transaction.binNo} · ${transaction.category}`} onClose={onClose} wide footer={<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><button type="button" onClick={onClose} className="min-h-11 rounded-xl border border-line px-5 text-sm font-semibold">{t("Cancel")}</button><button form="transaction-edit" disabled={busy || !selectedMaterial || !values.category || Boolean(conversion.error)} className="min-h-11 rounded-xl bg-forest px-5 text-sm font-semibold text-white disabled:opacity-50">{busy ? t("Saving…") : t("Save changes")}</button></div>}>
+  return <Modal title={t("Edit {type} entry", { type: t(transaction.type) })} subtitle={`${transaction.plantCode} · ${transaction.binNo} · ${transaction.category}`} onClose={onClose} wide footer={<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><button type="button" onClick={onClose} className="min-h-11 rounded-xl border border-line px-5 text-sm font-semibold">{t("Cancel")}</button><button form="transaction-edit" disabled={busy || !selectedMaterial || Boolean(conversion.error)} className="min-h-11 rounded-xl bg-forest px-5 text-sm font-semibold text-white disabled:opacity-50">{busy ? t("Saving…") : t("Save changes")}</button></div>}>
     <form id="transaction-edit" onSubmit={save} className="grid gap-4 sm:grid-cols-2">
       {!isTransfer && <>
         <Field label="Plant" required><select required value={values.plantCode} onChange={event => choosePlant(event.target.value)} className={selectClass}>{plants.map(plant => <option key={plant._id} value={plant.plantCode}>{plant.plantCode} · {plant.companyName}</option>)}</select></Field>
-        <Field label="Category" required><select required value={values.category} onChange={event => setValues({ ...values, category: event.target.value })} className={selectClass}><option value="">{t("Select category")}</option>{(selectedMaterial?.category || []).map(category => <option key={category} value={category}>{category}</option>)}</select></Field>
         <Field label="Material Code" required><select required value={values.materialId} onChange={event => chooseMaterial(event.target.value)} className={selectClass}><option value="">{t("Select material code")}</option>{materials.map(material => <option key={material._id} value={material._id}>{material.materialCode}</option>)}</select></Field>
         <Field label="Material Name" required><select required value={values.materialId} onChange={event => chooseMaterial(event.target.value)} className={selectClass}><option value="">{t("Select material name")}</option>{materials.map(material => <option key={material._id} value={material._id}>{material.materialName}</option>)}</select></Field>
       </>}

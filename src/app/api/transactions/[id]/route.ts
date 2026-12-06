@@ -22,7 +22,6 @@ type Context = { params: { id: string } };
 const editSchema = z.object({
   plantCode: z.string().trim().min(1).optional(),
   materialId: z.string().regex(/^[a-fA-F0-9]{24}$/).optional(),
-  category: z.string().trim().min(1).optional(),
   dateTime: z.coerce.date().optional(),
   qty: z.coerce.number().positive().optional(),
   shortageKg: z.coerce.number().finite().min(0).optional(),
@@ -60,7 +59,7 @@ async function patchHandler(request: Request, context: Context) {
     allowedPlantFilter(user, target.plantCode);
     assertTransactionEditAccess(user.role, user.id, target);
     const input = editSchema.parse(await request.json());
-    if (user.role !== "admin" && ["plantCode", "materialId", "category"].some(key => key in input)) {
+    if (user.role !== "admin" && ["plantCode", "materialId"].some(key => key in input)) {
       throw new Error("FORBIDDEN");
     }
     const lockCard = target.stackCardId
@@ -99,8 +98,8 @@ async function patchHandler(request: Request, context: Context) {
         if (isTransferOutward && !isBinToBinTransfer(transaction.transitType || "")) {
           throw new Error("The linked Outward is not a BIN to BIN transfer.");
         }
-        if (transferOutward && ["plantCode", "materialId", "category"].some(key => key in input)) {
-          throw new Error("Plant, material and category cannot be changed on a linked BIN transfer.");
+        if (transferOutward && ["plantCode", "materialId"].some(key => key in input)) {
+          throw new Error("Plant and material cannot be changed on a linked BIN transfer.");
         }
         if (transferOutward && input.transitType !== undefined && input.transitType !== transaction.transitType) {
           throw new Error("The Transit Type cannot be changed on a linked BIN transfer.");
@@ -135,8 +134,7 @@ async function patchHandler(request: Request, context: Context) {
           }).session(session);
           if (!configured) throw new Error("Choose a Transit Type configured for this plant, material and inventory type.");
         }
-        const category = input.category || stackCard.category;
-        if (!material.category.includes(category)) throw new Error("Choose a valid category for this material.");
+        const category = stackCard.category;
 
         const range = await BinRange.findOne({
           plantCode, prefix: stackCard.binPrefix, active: true,
@@ -192,8 +190,6 @@ async function patchHandler(request: Request, context: Context) {
         setTracked(stackCard, "binNoNormalized", duplicateFields.binNoNormalized, cardPrevious, cardNext);
         setTracked(stackCard, "materialId", material._id, cardPrevious, cardNext);
         setTracked(stackCard, "materialCodeNormalized", duplicateFields.materialCodeNormalized, cardPrevious, cardNext);
-        setTracked(stackCard, "category", category, cardPrevious, cardNext);
-        setTracked(stackCard, "categoryNormalized", duplicateFields.categoryNormalized, cardPrevious, cardNext);
         setTracked(stackCard, "qtyType", material.qtyType, cardPrevious, cardNext);
 
         if (materialChanged) {
@@ -211,7 +207,6 @@ async function patchHandler(request: Request, context: Context) {
           setTracked(row, "binPrefix", stackCard.binPrefix, previousValues, newValues);
           setTracked(row, "binSequence", stackCard.binSequence, previousValues, newValues);
           setTracked(row, "materialId", material._id, previousValues, newValues);
-          setTracked(row, "category", category, previousValues, newValues);
           if (materialChanged) {
             setTracked(row, "qty", convertQuantity(row.qty, oldMaterial, material), previousValues, newValues);
             previousValues.material = {
