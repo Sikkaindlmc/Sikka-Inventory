@@ -10,12 +10,17 @@ export type TransactionRecord = {
   createdBy: { userId: mongoose.Types.ObjectId; fullName: string }; createdAt: Date;
   isDeleted: boolean; deletedBy?: { id: mongoose.Types.ObjectId; fullName: string }; deletedAt?: Date;
   deleteReason?: string; editedBy?: { id: mongoose.Types.ObjectId; fullName: string }; editedAt?: Date;
-  editHistory: { editedBy: { id: mongoose.Types.ObjectId; fullName: string }; editedAt: Date; previousValues: Record<string, unknown>; newValues?: Record<string, unknown> }[];
+  editHistory: {
+    editedBy?: { id?: mongoose.Types.ObjectId; fullName?: string; userId?: string; name?: string; username?: string; role?: string };
+    editedAt?: Date;
+    previousValues?: Record<string, unknown>;
+    newValues?: Record<string, unknown>;
+  }[];
 };
 const auditSchema = new Schema({
-  editedBy: { id: { type: Schema.Types.ObjectId, ref: "User", required: true }, fullName: { type: String, required: true } },
-  editedAt: { type: Date, required: true },
-  previousValues: { type: Schema.Types.Mixed, required: true },
+  editedBy: { type: Schema.Types.Mixed },
+  editedAt: { type: Date },
+  previousValues: { type: Schema.Types.Mixed },
   newValues: { type: Schema.Types.Mixed }
 }, { _id: false });
 const schema = new Schema<TransactionRecord>({

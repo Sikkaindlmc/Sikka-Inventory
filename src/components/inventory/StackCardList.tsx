@@ -2,7 +2,7 @@
 import useSWR from "swr";
 import { useEffect } from "react";
 import { Cpu, Eye, Pencil, Trash2 } from "lucide-react";
-import { fetcher, fmt } from "@/lib/client";
+import { fetcher, fmt, dateTime } from "@/lib/client";
 import { Material, Plant, StackCard, User } from "@/types";
 import Panel from "@/components/common/Panel";
 import Loader from "@/components/common/Loader";
@@ -34,6 +34,10 @@ export default function StackCardList({ user, plants, plantCode, refreshKey, onP
             const quantity = fmt(card.balance || 0);
             const unit = material?.qtyType || card.qtyType;
             const createdDate = card.createdAt ? new Date(card.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+            const lastEdit = card.editHistory?.[card.editHistory.length - 1];
+            const lastEditor = card.editedBy?.name || card.editedBy?.fullName ||
+              lastEdit?.editedBy?.name || lastEdit?.editedBy?.fullName || lastEdit?.editedBy?.username;
+            const lastEditedAt = card.editedAt || lastEdit?.editedAt;
             return <article key={card._id} className={`group/card relative h-[184px] min-w-0 overflow-hidden rounded-[18px] text-white shadow-[0_12px_28px_rgba(16,54,39,0.2)] transition duration-200 hover:-translate-y-1 hover:rotate-[-0.4deg] hover:shadow-[0_18px_36px_rgba(16,54,39,0.25)] ${tone}`}>
               <button type="button" onClick={() => onPreview(card._id)} aria-label={t("Open printable Stack Card for {plant} BIN {bin}, {material}", { plant: card.plantCode, bin: card.binNo, material: material?.materialName || t("Material") })} className="absolute inset-0 z-0 rounded-[18px] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-forest focus-visible:ring-offset-2"/>
               <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[1] overflow-hidden rounded-[18px]">
@@ -64,7 +68,7 @@ export default function StackCardList({ user, plants, plantCode, refreshKey, onP
                   <p className="mt-0.5 truncate font-mono text-[9px] tracking-wide text-white/65">{material?.materialCode || ""} · ID {card._id.toUpperCase()}</p>
                 </div>
                 <div className="mt-auto flex min-w-0 items-end justify-between gap-3 border-t border-white/20 pt-2">
-                  <div className="min-w-0 flex-1"><p className="truncate text-[10px] font-semibold uppercase tracking-wide text-white/80" title={card.category}>{card.category}</p><p className="mt-0.5 text-[9px] text-white/65">{createdDate}</p></div>
+                  <div className="min-w-0 flex-1"><p className="truncate text-[10px] font-semibold uppercase tracking-wide text-white/80" title={card.category}>{card.category}</p><p className="mt-0.5 text-[9px] text-white/65">{createdDate}</p>{lastEditor && lastEditedAt && <p className="mt-0.5 truncate text-[8px] text-white/75" title={`${t("Last edited by {name} on {date}", { name: lastEditor, date: dateTime(lastEditedAt) })}`}>{t("Last edited by {name} on {date}", { name: lastEditor, date: dateTime(lastEditedAt) })}</p>}</div>
                   <div className="min-w-0 max-w-[48%] text-right"><p className="text-[9px] font-semibold uppercase leading-3 tracking-wide text-white/70">{t("Balance Qty")}</p><p className="truncate text-lg font-bold tabular-nums tracking-tight">{quantity} <span className="text-xs font-semibold">{unit}</span></p></div>
               </div>
               </div>

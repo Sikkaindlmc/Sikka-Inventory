@@ -1,7 +1,8 @@
 "use client";
+import { useState } from "react";
 import useSWR from "swr";
 import { fetcher, fmt, dateTime } from "@/lib/client";
-import { StackCardData, Tx } from "@/types";
+import { EditHistory, StackCardData, Tx } from "@/types";
 import EmptyState from "@/components/common/EmptyState";
 import Loader from "@/components/common/Loader";
 import Modal from "@/components/common/Modal";
@@ -20,8 +21,11 @@ function reference(tx: Tx, t: (key: string) => string) {
 
 export default function StackCardDetailsModal({ stackCardId, onClose }: { stackCardId: string; onClose: () => void }) {
   const { t } = useI18n();
+  const [showAllEdits, setShowAllEdits] = useState(false);
   const { data, error, isLoading } = useSWR<StackCardData>(`/api/stack-cards/${encodeURIComponent(stackCardId)}`, fetcher);
   const unit = data?.material.qtyType || data?.stackCard.qtyType || "";
+  const editHistory = [...(data?.stackCard.editHistory || [])].reverse();
+  const visibleEdits = showAllEdits ? editHistory : editHistory.slice(0, 5);
   return <Modal title="Stack Card Transaction History" subtitle={data ? `${data.plant.plantCode} · BIN ${data.stackCard.binNo} · ${data.material.materialCode} · ${data.stackCard.category}` : undefined} onClose={onClose} wide>
     {error ? <div role="alert" className="p-3 text-sm text-red-600">{error.message}</div>
       : isLoading || !data ? <Loader/>
@@ -31,6 +35,16 @@ export default function StackCardDetailsModal({ stackCardId, onClose }: { stackC
             <Info label="Material" value={`${data.material.materialCode} · ${data.material.materialName}`}/>
             <Info label="Available Balance" value={`${fmt(data.balance)} ${unit}`}/>
           </div>
+          <section aria-labelledby="stack-card-edit-history" className="mb-5 rounded-xl border border-line p-4">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h3 id="stack-card-edit-history" className="text-sm font-semibold">{t("Edit History")}</h3>
+              {editHistory.length > 5 && <button type="button" onClick={() => setShowAllEdits(value => !value)} className="text-xs font-semibold text-forest underline underline-offset-2">
+                {showAllEdits ? t("Show less") : t("Show all")}
+              </button>}
+            </div>
+            {!visibleEdits.length ? <p className="text-xs text-slate-500">{t("No edit history available.")}</p>
+              : <ol className="space-y-3">{visibleEdits.map((entry, index) => <EditHistoryItem key={`${entry.editedAt || "legacy"}-${index}`} entry={entry}/>)}</ol>}
+          </section>
           {!data.rows.length ? <EmptyState title="No transaction history" note="This Stack Card has no recorded movements."/> : <>
             <div className="hidden overflow-x-auto rounded-xl border border-line md:block">
               <table className="w-full min-w-[980px] text-left text-xs">
@@ -57,6 +71,56 @@ export default function StackCardDetailsModal({ stackCardId, onClose }: { stackC
           </>}
         </>}
   </Modal>;
+}
+
+function EditHistoryItem({ entry }: { entry: EditHistory }) {
+  const { t } = useI18n();
+  const previous = entry.previousValues;
+  const next = entry.newValues;
+  const name = entry.editedBy?.name || entry.editedBy?.fullName || entry.editedBy?.username || t("Unknown");
+  const changedFields = entry.changedFields || (previous && next
+    ? Array.from(new Set([...Object.keys(previous), ...Object.keys(next)])).filter(field =>
+      JSON.stringify(previous[field]) !== JSON.stringify(next[field])
+    )
+    : []);
+  const detailsAvailable = entry.detailsAvailable !== false &&
+    Boolean(previous && next && Object.keys(previous).length && Object.keys(next).length);
+  const displayFields = changedFields.includes("categoryId") && changedFields.includes("category")
+    ? changedFields.filter(field => field !== "categoryId")
+    : changedFields;
+  return <li className="rounded-lg bg-canvas p-3">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <p className="text-xs font-semibold">{name}</p>
+      <time className="text-[10px] text-slate-500">{dateTime(entry.editedAt)}</time>
+    </div>
+    {!detailsAvailable ? <p className="mt-2 text-xs italic text-slate-500">{t("Details not available.")}</p>
+      : <ul className="mt-2 space-y-1 text-xs text-slate-700">
+        {displayFields.length ? displayFields.map(field => <li key={field}>
+          <span className="font-medium">{t(editHistoryFieldLabel(field))}:</span>{" "}
+          {editHistoryValue(field, previous?.[field])} → {editHistoryValue(field, next?.[field])}
+        </li>) : <li className="text-slate-500">{t("No changed fields recorded.")}</li>}
+      </ul>}
+  </li>;
+}
+
+function editHistoryFieldLabel(field: string) {
+  const labels: Record<string, string> = {
+    plantCode: "Plant",
+    binNo: "BIN Number",
+    category: "Category",
+    categoryId: "Category Master ID",
+    openingQty: "Opening Qty",
+    openingDateTime: "Opening Date and Time"
+  };
+  return labels[field] || field;
+}
+
+function editHistoryValue(field: string, value: unknown) {
+  if (value === undefined || value === null || value === "") return "—";
+  if (field === "openingDateTime" && typeof value === "string") return dateTime(value);
+  if (typeof value === "number") return fmt(value);
+  if (typeof value === "string") return value;
+  return JSON.stringify(value);
 }
 
 function HistoryRow({ tx, unit }: { tx: Tx; unit: string }) {

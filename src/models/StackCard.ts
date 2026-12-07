@@ -1,9 +1,18 @@
 import mongoose, { Model, Schema } from "mongoose";
 export type StackCardAudit = {
-  editedBy: { id: mongoose.Types.ObjectId; fullName: string };
-  editedAt: Date;
-  previousValues: Record<string, unknown>;
+  editedBy?: {
+    userId?: string;
+    name?: string;
+    username?: string;
+    role?: string;
+    id?: mongoose.Types.ObjectId | string;
+    fullName?: string;
+  };
+  editedAt?: Date;
+  previousValues?: Record<string, unknown>;
   newValues?: Record<string, unknown>;
+  changedFields?: string[];
+  detailsAvailable?: boolean;
 };
 export type StackCardRecord = {
   plantCode: string; binNo: string; binNoNormalized: string; binPrefix: string; binSequence: number;
@@ -15,10 +24,12 @@ export type StackCardRecord = {
   editHistory: StackCardAudit[];
 };
 const auditSchema = new Schema<StackCardAudit>({
-  editedBy: { id: { type: Schema.Types.ObjectId, ref: "User", required: true }, fullName: { type: String, required: true } },
-  editedAt: { type: Date, required: true },
-  previousValues: { type: Schema.Types.Mixed, required: true },
-  newValues: { type: Schema.Types.Mixed }
+  editedBy: { type: Schema.Types.Mixed },
+  editedAt: { type: Date },
+  previousValues: { type: Schema.Types.Mixed },
+  newValues: { type: Schema.Types.Mixed },
+  changedFields: { type: [String] },
+  detailsAvailable: { type: Boolean }
 }, { _id: false });
 const schema = new Schema<StackCardRecord>({
   plantCode: { type: String, required: true, uppercase: true, trim: true },

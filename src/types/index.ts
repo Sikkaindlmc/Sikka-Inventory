@@ -20,8 +20,15 @@ export type BinRange = { _id: string; plantCode: string; from: string; to: strin
 export type StockCategoryOption = { _id: string; name: string; plantId: string; plantCode: string };
 export type DashboardRow = { plantCode: string; materialId: string; materialIds: string[]; materialCode: string; materialName: string; qtyType: string; good: number; damage: number; total: number; weightMT: number };
 export type DashboardPlantTotal = { plantCode: string; plantName: string; balanceQty: number; weightMT: number; categoryCount: number; categories: { categoryName: string; quantity: number; unit: string }[] };
-export type EditHistory = { editedBy: { id: string; fullName: string }; editedAt: string; previousValues: Record<string, unknown> };
-export type StackCard = { _id: string; plantCode: string; binNo: string; binNoNormalized: string; binPrefix: string; binSequence: number; materialCodeNormalized: string; categoryNormalized: string; materialId: Material | string; categoryId?: string; category: string; qtyType: string; openingQty: number; openingDateTime: string; balance?: number; createdBy: { id: string; fullName: string }; createdAt: string; editedBy?: { id: string; fullName: string }; editedAt?: string; editHistory: EditHistory[] };
+export type EditHistory = {
+  editedBy?: { id?: string; userId?: string; fullName?: string; name?: string; username?: string; role?: string };
+  editedAt?: string;
+  previousValues?: Record<string, unknown>;
+  newValues?: Record<string, unknown>;
+  changedFields?: string[];
+  detailsAvailable?: boolean;
+};
+export type StackCard = { _id: string; plantCode: string; binNo: string; binNoNormalized: string; binPrefix: string; binSequence: number; materialCodeNormalized: string; categoryNormalized: string; materialId: Material | string; categoryId?: string; category: string; qtyType: string; openingQty: number; openingDateTime: string; balance?: number; createdBy: { id: string; fullName: string }; createdAt: string; editedBy?: { id?: string; userId?: string; fullName?: string; name?: string; username?: string; role?: string }; editedAt?: string; editHistory?: EditHistory[] };
 export type TransitTypeRecord = { _id: string; plantCode: string; materialId: Material | string; inventoryType: "INWARD" | "OUTWARD"; transitType: string; normalizedTransitType?: string };
 export type Tx = { _id: string; stackCardId?: string; relatedTransactionCount?: number; type: "OPENING" | "INWARD" | "OUTWARD"; transitType?: TransitType; plantCode: string; binNo: string; binPrefix: string; binSequence: number; materialId: Material | string; category: string; qty: number; balanceQtyDelta?: number; weightKg?: number; shortageKg?: number; transferOutwardId?: string; transferDestinationStackCardId?: string; truckNo: string; documentNo: string; remarks?: string; dateTime: string; createdBy: { userId?: string; fullName: string }; balance: number; balanceWeight: number; isDeleted: boolean; deletedBy?: { id: string; fullName: string }; deletedAt?: string; deleteReason?: string; editedBy?: { id: string; fullName: string }; editedAt?: string; editHistory: EditHistory[] };
 export type MasterKind = "plants" | "materials" | "bin-ranges" | "qty-types" | "categories";

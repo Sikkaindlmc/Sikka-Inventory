@@ -37,7 +37,7 @@ If sign-in reports a server error, confirm `.env.local` contains `MONGODB_URI`, 
 2. Create a database user with a strong password. URL-encode special characters in the password used in the connection URI.
 3. Configure Network Access for the intended deployment. For production, prefer Vercel Static Egress or another restricted egress setup over a permanent `0.0.0.0/0` rule.
 4. Copy the Atlas driver URI, replace the username and password placeholders, omit the database path, and set it as `MONGODB_URI`. URL-encode special characters in the password and do not put a colon or port in the `mongodb+srv://` hostname. Set `MONGODB_DB=Sikka_inventory` separately.
-5. No manual collections or migrations are required. Mongoose creates collections and compound indexes on first use.
+5. To repair legacy Stack Card edit-history entries, first run `node scripts/fix-edit-history.js` for a dry run, then run `node scripts/fix-edit-history.js --apply`. The script reads `MONGODB_URI` and `MONGODB_DB` from the process environment or the root `.env.local`; for production, provide the production values in the environment (or temporarily use a protected production-only env file) and run the same dry run before `--apply`. The script only fills missing audit fields and never removes history rows.
 6. Run `npm run db:init` to create every model collection and synchronize its indexes. The command can be repeated safely.
 
 Collections: users, plants, materials, binranges, qtytypes, categories, transactions and stock_locks. Stock levels are derived from transactions; `stock_locks` only serializes concurrent writes for the same plant/BIN/material/category and never stores a stock quantity.

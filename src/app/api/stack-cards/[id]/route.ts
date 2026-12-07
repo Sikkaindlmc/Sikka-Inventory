@@ -21,7 +21,14 @@ const editSchema = z.object({
   categoryId: z.string().regex(/^[a-f\d]{24}$/i),
   openingQty: openingQuantitySchema.optional(),
   openingDateTime: z.coerce.date().optional()
-}).strict().refine(value => Object.keys(value).length > 0, "Provide at least one stack card change.");
+}).refine(value => Object.keys(value).length > 0, "Provide at least one stack card change.");
+
+function historyValuesEqual(field: string, previous: unknown, next: unknown) {
+  if (field === "openingDateTime") {
+    return new Date(previous as Date).getTime() === new Date(next as Date).getTime();
+  }
+  return String(previous ?? "") === String(next ?? "");
+}
 
 async function getHandler(request: Request, context: Context) {
   try {
@@ -99,20 +106,37 @@ async function patchHandler(request: Request, context: Context) {
         if (duplicate) throw new Error(STACK_CARD_DUPLICATE_MESSAGE);
 
         const editedAt = new Date();
-        const editor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName };
-        const previousCardValues: Record<string, unknown> = {};
-        const newCardValues: Record<string, unknown> = {};
-        if (plantChanged) { previousCardValues.plantCode = card.plantCode; newCardValues.plantCode = nextPlantCode; }
-        if (nextBinNo !== card.binNo) { previousCardValues.binNo = card.binNo; newCardValues.binNo = nextBinNo; }
-        if (categoryChanged) {
-          previousCardValues.category = card.category;
-          newCardValues.category = nextCategory;
-          previousCardValues.categoryId = card.categoryId ? String(card.categoryId) : null;
-          newCardValues.categoryId = nextCategoryId ? String(nextCategoryId) : null;
+        const editor = {
+          userId: user.id,
+          name: user.fullName,
+          username: user.username,
+          role: user.role
+        };
+        const previousCardValues: Record<string, unknown> = {
+          plantCode: card.plantCode,
+          binNo: card.binNo,
+          category: card.category,
+          categoryId: card.categoryId ? String(card.categoryId) : null,
+          openingQty: card.openingQty,
+          openingDateTime: card.openingDateTime
+        };
+        const newCardValues: Record<string, unknown> = {
+          plantCode: nextPlantCode,
+          binNo: nextBinNo,
+          category: nextCategory,
+          categoryId: nextCategoryId ? String(nextCategoryId) : null,
+          openingQty: input.openingQty ?? card.openingQty,
+          openingDateTime: input.openingDateTime ?? card.openingDateTime
+        };
+        const changedFields = Object.keys(previousCardValues).filter(field =>
+          !historyValuesEqual(field, previousCardValues[field], newCardValues[field])
+        );
+        if (!changedFields.length) {
+          updated = card.toObject();
+          return;
         }
-        if (input.openingQty !== undefined && input.openingQty !== card.openingQty) { previousCardValues.openingQty = card.openingQty; newCardValues.openingQty = input.openingQty; }
-        if (input.openingDateTime && input.openingDateTime.getTime() !== card.openingDateTime.getTime()) { previousCardValues.openingDateTime = card.openingDateTime; newCardValues.openingDateTime = input.openingDateTime; }
-        const transactions = await Transaction.find({ stackCardId: card._id }).session(session);
+        const legacyEditor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName };
+        const transactions = await Transaction.find(associatedTransactionFilter(card, card._id)).session(session);
         for (const transaction of transactions) {
           const previousValues: Record<string, unknown> = {};
           const newValues: Record<string, unknown> = {};
@@ -146,34 +170,51 @@ async function patchHandler(request: Request, context: Context) {
             }
           }
           if (Object.keys(previousValues).length) {
-            transaction.editedBy = editor;
+            transaction.editedBy = legacyEditor;
             transaction.editedAt = editedAt;
             transaction.editHistory.push({ editedBy: editor, editedAt, previousValues, newValues });
             await transaction.save({ session });
           }
         }
 
-        card.plantCode = nextPlantCode;
-        card.binNo = nextBinNo;
         const duplicateFields = stackCardDuplicateFields(nextBinNo, material.materialCode, nextCategory);
-        card.binNoNormalized = duplicateFields.binNoNormalized;
-        card.binPrefix = nextPrefix;
-        card.binSequence = nextSequence;
-        card.materialCodeNormalized = duplicateFields.materialCodeNormalized;
-        card.category = nextCategory;
-        card.set("categoryId", nextCategoryId);
-        card.categoryNormalized = duplicateFields.categoryNormalized;
-        if (input.openingQty !== undefined) card.openingQty = input.openingQty;
-        if (input.openingDateTime) card.openingDateTime = input.openingDateTime;
-        card.editedBy = editor;
-        card.editedAt = editedAt;
-        card.editHistory.push({ editedBy: editor, editedAt, previousValues: previousCardValues, newValues: newCardValues });
         const negativeAt = negativeBalanceDate(transactions);
         if (negativeAt) throw new Error(`This edit would make the running balance negative on ${new Date(negativeAt).toLocaleString("en-IN")}.`);
         const negativeWeightAt = negativeWeightDate(transactions, material.qtyType, material.packWeight);
         if (negativeWeightAt) throw new Error(`This edit would make the running weight negative on ${new Date(negativeWeightAt).toLocaleString("en-IN")}.`);
-        await card.save({ session });
-        updated = card;
+        const result = await StackCard.updateOne(
+          { _id: card._id },
+          {
+            $set: {
+              plantCode: nextPlantCode,
+              binNo: nextBinNo,
+              binNoNormalized: duplicateFields.binNoNormalized,
+              binPrefix: nextPrefix,
+              binSequence: nextSequence,
+              materialCodeNormalized: duplicateFields.materialCodeNormalized,
+              category: nextCategory,
+              categoryId: nextCategoryId,
+              categoryNormalized: duplicateFields.categoryNormalized,
+              openingQty: newCardValues.openingQty,
+              openingDateTime: newCardValues.openingDateTime,
+              editedBy: legacyEditor,
+              editedAt
+            },
+            $push: {
+              editHistory: {
+                editedBy: editor,
+                editedAt,
+                previousValues: previousCardValues,
+                newValues: newCardValues,
+                changedFields,
+                detailsAvailable: true
+              }
+            }
+          },
+          { session, runValidators: true }
+        );
+        if (result.matchedCount !== 1) throw new Error("Stack card not found.");
+        updated = await StackCard.findById(card._id).session(session).lean();
       });
     } finally { await session.endSession(); }
     return NextResponse.json({ item: updated });

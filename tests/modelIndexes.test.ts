@@ -90,6 +90,40 @@ test("Stack Card and opening transaction models accept zero and reject negative 
     createdBy: { userId: id, fullName: "Admin" }
   });
   assert.equal(opening.validateSync(), undefined);
+  opening.editHistory.push({ editedBy: { fullName: "Legacy admin" }, editedAt: new Date() });
+  assert.equal(opening.validateSync(), undefined);
   opening.qty = -1;
   assert.ok(opening.validateSync()?.errors.qty);
+});
+
+test("Stack Card accepts legacy incomplete edit history and the current audit shape", () => {
+  const id = new mongoose.Types.ObjectId();
+  const card = new StackCard({
+    plantCode: "P01",
+    binNo: "B01",
+    binNoNormalized: "B01",
+    binPrefix: "B",
+    binSequence: 1,
+    materialCodeNormalized: "M01",
+    categoryNormalized: "GOOD",
+    materialId: id,
+    category: "Good",
+    qtyType: "Bag",
+    openingQty: 208,
+    openingDateTime: new Date(),
+    createdBy: { id, fullName: "Admin" },
+    editHistory: [
+      { editedBy: { fullName: "Legacy admin" }, editedAt: new Date() },
+      {
+        editedBy: { userId: String(id), name: "Admin", username: "admin", role: "admin" },
+        editedAt: new Date(),
+        previousValues: { openingQty: 200 },
+        newValues: { openingQty: 208 },
+        changedFields: ["openingQty"],
+        detailsAvailable: true
+      }
+    ]
+  });
+
+  assert.equal(card.validateSync(), undefined);
 });
