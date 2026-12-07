@@ -91,15 +91,19 @@ function MetaCell({ children, width, style }: { children: React.ReactNode; width
   return <View style={[styles.metaCell, { width }, style ? styles[style] : undefined]}>{children}</View>;
 }
 
-export default function StackCardDocument({ data }: { data: StackCardData | StackCardData[] }) {
+export default function StackCardDocument({ data, selectedPages }: { data: StackCardData | StackCardData[]; selectedPages?: number[] }) {
   const cards = Array.isArray(data) ? data : [data];
   const firstCard = cards[0];
   const pages = cards.flatMap(card => {
     const rows = buildStackCardDisplayRows(card.rows, card.material.qtyType, card.material.packWeight);
     return splitStackCardRows(rows, STACK_CARD_ROWS_PER_PAGE).map(pageRows => ({ card, pageRows }));
   });
+  const selectedPageSet = selectedPages ? new Set(selectedPages) : null;
+  const renderedPages = pages.flatMap((page, pageIndex) =>
+    !selectedPageSet || selectedPageSet.has(pageIndex + 1) ? [{ ...page, pageIndex }] : []
+  );
   return <Document title={firstCard ? `Stack Card ${firstCard.stackCard.binNo}` : "Stack Card"} author="Sikka Inventory">
-    {pages.map(({ card, pageRows }, pageIndex) => <Page key={`${card.stackCard._id}-${pageIndex}`} size="A4" orientation="landscape" style={styles.page}>
+    {renderedPages.map(({ card, pageRows, pageIndex }) => <Page key={`${card.stackCard._id}-${pageIndex}`} size="A4" orientation="landscape" style={styles.page}>
         <View style={[styles.metaRow, styles.firstMetaRow]}>
           <MetaCell width="12%" style="companyNameCell">
             <View style={styles.logoTitle}>

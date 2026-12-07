@@ -81,6 +81,7 @@ export async function saveDownload(blob: Blob, fileName: string, mimeType: strin
   const link = document.createElement("a");
   link.href = url;
   link.download = fileName;
+  link.type = mimeType;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -88,57 +89,61 @@ export async function saveDownload(blob: Blob, fileName: string, mimeType: strin
   return { native: false, fileName, mimeType, openUrl: url };
 }
 
-export async function downloadFileFromUrl(url: string, fileName: string, mimeType: string) {
+function downloadTarget(url: string) {
   const target = new URL(url, window.location.href);
   if (target.origin !== window.location.origin) {
     throw new Error("Downloads must come from this site.");
   }
+  return target;
+}
+
+async function fetchDownloadBlob(url: string, mimeType: string) {
+  const response = await fetch(url, { credentials: "include", cache: "no-store" });
+  if (!response.ok) {
+    let message = `The download failed with HTTP ${response.status}.`;
+    try {
+      const payload = await response.json() as { message?: string; error?: string };
+      message = payload.message || payload.error || message;
+    } catch {
+      // Keep the HTTP status when the server does not return JSON.
+    }
+    throw new Error(message);
+  }
+  const responseType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  if (responseType !== mimeType.toLowerCase()) {
+    throw new Error("The server did not return the requested file type.");
+  }
+  const blob = await response.blob();
+  if (!blob.size) throw new Error("The generated file is empty.");
+  if (mimeType.toLowerCase() === "application/pdf" && !(await blob.slice(0, 5).text()).startsWith("%PDF-")) {
+    throw new Error("The server response is not a valid PDF.");
+  }
+  return blob;
+}
+
+export async function downloadFileFromUrl(url: string, fileName: string, mimeType: string) {
+  const target = downloadTarget(url);
 
   if (Capacitor.isNativePlatform()) {
     if (target.protocol !== "https:") throw new Error("Secure downloads require HTTPS.");
-    const queued = await NativeDownloads.downloadUrl({
-      url: target.href,
-      fileName,
-      mimeType
-    });
-    toast.message(`Download started: ${queued.fileName}. Android will show a notification when it is ready.`);
+    const saved = await saveDownload(await fetchDownloadBlob(target.href, mimeType), fileName, mimeType);
+    notifyNativeDownload(saved, "Stack Card");
     return;
   }
 
-  if (usesWebShareForFiles()) {
-    const response = await fetch(target.href, { credentials: "include" });
-    if (!response.ok) {
-      let message = `The download failed with HTTP ${response.status}.`;
-      try {
-        const payload = await response.json() as { message?: string; error?: string };
-        message = payload.message || payload.error || message;
-      } catch {
-        // Keep the HTTP status when the server does not return JSON.
-      }
-      throw new Error(message);
-    }
-
-    const blob = await response.blob();
-    const file = new File([blob], fileName, { type: mimeType });
-    if (navigator.canShare?.({ files: [file] }) && navigator.share) {
-      try {
-        await navigator.share({ files: [file], title: fileName });
-        return;
-      } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError") return;
-      }
-    }
-  }
-
-  const link = document.createElement("a");
-  link.href = target.href;
-  link.download = fileName;
-  link.rel = "noopener";
-  link.hidden = true;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
+  const blob = await fetchDownloadBlob(target.href, mimeType);
+  const saved = await saveDownload(blob, fileName, mimeType);
+  if (saved.shared) return;
   toast.message(`Download started: ${fileName}`);
+}
+
+export async function shareUrlForNativePrint(url: string, fileName: string, mimeType: string, title: string) {
+  if (!Capacitor.isNativePlatform()) throw new Error("Native file sharing is only available in the app.");
+  const target = downloadTarget(url);
+  if (target.protocol !== "https:") throw new Error("Secure downloads require HTTPS.");
+  const saved = await saveDownload(await fetchDownloadBlob(target.href, mimeType), fileName, mimeType);
+  if (!saved.uri) throw new Error("The PDF could not be saved for sharing.");
+  await NativeDownloads.shareFile({ uri: saved.uri, mimeType, title });
 }
 
 export function notifyNativeDownload(file: SavedDownload, label: string) {

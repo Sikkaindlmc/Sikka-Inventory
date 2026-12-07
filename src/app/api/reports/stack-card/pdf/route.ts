@@ -1,16 +1,18 @@
 import React from "react";
 import path from "node:path";
-import { NextResponse } from "next/server";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { GET as getStackCardReport } from "@/app/api/reports/stack-card/route";
 import { GET as getStackCardDetails } from "@/app/api/stack-cards/[id]/route";
 import { apiErrorResponse, apiFailure } from "@/lib/apiResponse";
 import { stackCardFileName } from "@/lib/stackCardFileName";
 import StackCardDocument, { registerStackCardFont } from "@/components/report/StackCardDocument";
+import { parseStackCardPageRange, stackCardPageCount } from "@/lib/stackCardLayout";
+import { buildStackCardDisplayRows } from "@/lib/stackCardDisplayRows";
 import { StackCardData } from "@/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 async function getStackCardData(request: Request) {
   const url = new URL(request.url);
@@ -21,11 +23,18 @@ async function getStackCardData(request: Request) {
 
   if (!response.ok) return response;
 
+  const payload = await response.json() as unknown;
+  const data = payload && typeof payload === "object" && "success" in payload
+    ? (payload as { success: boolean; data?: unknown; message?: string; code?: string }).data
+    : payload;
+
   if (stackCardId) {
-    return [await response.json() as StackCardData];
+    if (!data || typeof data !== "object") return apiFailure("Stack Card data was not returned.", 500);
+    return [data as StackCardData];
   }
-  const payload = await response.json() as { items?: StackCardData[] };
-  const items = payload.items || [];
+  const items = data && typeof data === "object" && "items" in data
+    ? (data as { items?: StackCardData[] }).items || []
+    : [];
   if (!items.length) return apiFailure("No matching Stack Cards found.", 404, "NOT_FOUND");
   return items;
 }
@@ -35,14 +44,20 @@ export async function GET(request: Request) {
     const result = await getStackCardData(request);
     if (result instanceof Response) return result;
 
+    const url = new URL(request.url);
+    const pagesValue = url.searchParams.get("pages");
+    const totalPages = stackCardPageCount(result.map(card =>
+      buildStackCardDisplayRows(card.rows, card.material.qtyType, card.material.packWeight).length
+    ));
+    const selectedPages = pagesValue === null ? undefined : parseStackCardPageRange(pagesValue, totalPages);
     registerStackCardFont(path.resolve(process.cwd(), "public", "fonts", "Kalam-Regular.ttf"));
-    const document = React.createElement(StackCardDocument, { data: result }) as React.ReactElement;
+    const document = React.createElement(StackCardDocument, { data: result, selectedPages }) as React.ReactElement;
     const buffer = await renderToBuffer(document);
     const firstCard = result[0];
     const fileName = stackCardFileName(
-      firstCard.stackCard.plantCode,
       firstCard.stackCard.binNo,
-      firstCard.material.materialCode
+      firstCard.material.materialCode,
+      firstCard.stackCard.category
     );
 
     return new Response(new Uint8Array(buffer), {
@@ -55,7 +70,9 @@ export async function GET(request: Request) {
       }
     });
   } catch (error) {
-    console.error("[stack-card-pdf] PDF generation failed:", error);
+    console.error("[stack-card-pdf] PDF generation failed:", error instanceof Error
+      ? { name: error.name, message: error.message, stack: error.stack }
+      : error);
     return apiErrorResponse(error);
   }
 }

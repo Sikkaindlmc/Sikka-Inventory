@@ -22,8 +22,9 @@ import {
   associatedTransactionFilter, assertTransactionDeleteAccess, assertTransactionDeleteAdmin, assertTransactionEditAccess, countRelatedMovements,
   transactionDeleteConfirmationSchema, transactionLockKey
 } from "../src/lib/transactionDeletion";
-import { formatStackCardPageSerial, splitStackCardRows, STACK_CARD_ROWS_PER_PAGE } from "../src/lib/stackCardLayout";
+import { formatStackCardPageSerial, parseStackCardPageRange, splitStackCardRows, STACK_CARD_ROWS_PER_PAGE, stackCardPageCount } from "../src/lib/stackCardLayout";
 import { buildStackCardDisplayRows, STACK_CARD_COLUMNS } from "../src/lib/stackCardDisplayRows";
+import { stackCardFileName } from "../src/lib/stackCardFileName";
 import type { StackCardData, Tx } from "../src/types";
 import { normalizePlantCode, plantCodeMatchPattern, stackCardDuplicateFields } from "../src/lib/duplicateValidation";
 import type { SessionUser } from "../src/lib/auth";
@@ -99,6 +100,13 @@ test("Stack Card pagination fills pages of 20 rows and serializes page numbers",
   assert.deepEqual(splitStackCardRows(Array.from({ length: 61 }, (_, index) => index)).map(page => page.length), [20, 20, 20, 1]);
   assert.equal(formatStackCardPageSerial(1, 10), "Page 01 of 10");
   assert.equal(formatStackCardPageSerial(5, 26), "Page 05 of 26");
+  assert.equal(stackCardPageCount([2]), 1);
+  assert.equal(stackCardPageCount([61]), 4);
+  assert.deepEqual(parseStackCardPageRange("1-2, 4", 4), [1, 2, 4]);
+  assert.throws(() => parseStackCardPageRange("1-5", 4), /between 1 and 4/);
+  assert.throws(() => parseStackCardPageRange("", 4), /Enter a page number or range/);
+  assert.equal(stackCardFileName("B02", "95103120111", "Damage Stock"), "B02-95103120111-Damage Stock.pdf");
+  assert.equal(stackCardFileName("B/02", "95103:120111", "Damage/Stock"), "B02-95103120111-DamageStock.pdf");
 });
 
 test("Stack Card columns include Document No. in the requested position", () => {
@@ -143,6 +151,10 @@ test("Stack Card PDF renders two rows, a full page and 61 rows as 1, 1 and 4 A4 
       assert.ok(Number(mediaBox[1]) > Number(mediaBox[2]), "PDF pages should be landscape");
       assert.ok(Math.abs(Number(mediaBox[1]) - 841.89) < 1, "PDF pages should use A4 landscape width");
       assert.ok(Math.abs(Number(mediaBox[2]) - 595.28) < 1, `PDF page height was ${mediaBox[2]}pt; boxes were ${mediaBoxes.map(box => `${box[1]}x${box[2]}`).join(", ")}`);
+    }
+    if (rowCount === 61) {
+      const selectedPdf = await renderToBuffer(React.createElement(StackCardDocument, { data, selectedPages: [2] }));
+      assert.match(selectedPdf.toString("latin1"), /\/Count\s+1\b/, "A selected page range should contain only the requested page.");
     }
   }
 

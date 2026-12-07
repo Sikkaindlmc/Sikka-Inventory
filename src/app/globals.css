@@ -93,6 +93,8 @@ body {
 .stack-card-preview { display: flex; min-height: 0; flex: 1; flex-direction: column; }
 .stack-card-preview-toolbar { position: sticky; top: 0; z-index: 2; display: flex; min-height: 64px; flex: none; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid #e2e8f0; background: #fff; padding: 8px 12px; }
 .stack-card-preview-scroll { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; background: #f1f5f9; padding: 10px; -webkit-overflow-scrolling: touch; }
+.stack-card-options-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: rgb(15 23 42 / 45%); padding: 16px; }
+.stack-card-options-dialog { width: min(100%, 390px); border-radius: 16px; background: #fff; padding: 20px; box-shadow: 0 20px 50px rgb(15 23 42 / 25%); }
 .stack-card-sheet { position: relative; container-type: inline-size; width: min(100%, 1123px); aspect-ratio: 297 / 210; min-height: 0; margin: 0 auto 14px; background: #fff; padding: 2%; box-shadow: 0 2px 8px rgb(15 23 42 / 12%); }
 .stack-card-meta-grid { display: grid; border-top: 1px solid #111; border-left: 1px solid #111; }
 .stack-card-meta-first { grid-template-columns: 12% 12% 48% 12% 16%; }
@@ -131,13 +133,16 @@ body {
 }
 
 @media print {
-  @page { size: A4 landscape; margin: 0; }
-  body { overflow: visible !important; background: #fff; }
-  .stack-card-preview-modal { position: static !important; inset: auto !important; overflow: visible !important; padding: 0 !important; background: #fff !important; }
-  .stack-card-preview-frame, .stack-card-preview, .stack-card-preview-scroll { display: block !important; width: 100% !important; height: auto !important; min-height: 0 !important; overflow: visible !important; background: #fff !important; padding: 0 !important; box-shadow: none !important; }
+  @page { size: A4 landscape; margin: 10mm; }
+  html, body { height: auto !important; min-height: 0 !important; overflow: visible !important; background: #fff !important; }
+  body * { visibility: hidden !important; }
+  .stack-card-preview-modal, .stack-card-preview-modal * { visibility: visible !important; }
+  .stack-card-preview-modal { position: absolute !important; inset: 0 auto auto 0 !important; display: block !important; width: 100% !important; height: auto !important; overflow: visible !important; padding: 0 !important; background: #fff !important; print-color-adjust: exact !important; -webkit-print-color-adjust: exact !important; }
+  .stack-card-preview-frame, .stack-card-preview, .stack-card-preview-scroll { position: static !important; display: block !important; width: 100% !important; max-width: none !important; height: auto !important; min-height: 0 !important; overflow: visible !important; background: #fff !important; padding: 0 !important; box-shadow: none !important; }
   .stack-card-preview-toolbar { display: none !important; }
-  .stack-card-sheet { width: 297mm !important; height: 210mm !important; min-height: 0 !important; aspect-ratio: auto !important; margin: 0 !important; padding: 2% !important; break-after: page; box-shadow: none !important; }
-  .stack-card-sheet:last-child { break-after: auto; }
+  .stack-card-options-backdrop, .stack-card-sheet[data-print-hidden="true"] { display: none !important; }
+  .stack-card-sheet { box-sizing: border-box !important; width: 100% !important; height: 190mm !important; min-height: 0 !important; aspect-ratio: auto !important; margin: 0 !important; padding: 2% !important; break-inside: avoid !important; break-after: page !important; page-break-after: always !important; box-shadow: none !important; print-color-adjust: exact !important; -webkit-print-color-adjust: exact !important; }
+  .stack-card-sheet[data-print-last="true"] { break-after: auto !important; page-break-after: auto !important; }
 }
 
 @media (max-width: 767px) {

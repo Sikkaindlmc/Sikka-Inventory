@@ -1,24 +1,25 @@
 "use client";
 import { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { downloadFileFromUrl } from "@/lib/nativeDownloads";
 import { stackCardFileName } from "@/lib/stackCardFileName";
 
-type Props = { plantCode: string; binNo: string; materialId: string; materialCode: string; disabled?: boolean };
+type Props = { plantCode: string; binNo: string; materialId: string; materialCode: string; category?: string; disabled?: boolean };
 
-export default function StackCardDownloadButton({ plantCode, binNo, materialId, materialCode, disabled = false }: Props) {
+export default function StackCardDownloadButton({ plantCode, binNo, materialId, materialCode, category = "Stack Card", disabled = false }: Props) {
   const [downloading, setDownloading] = useState(false);
-  const [error, setError] = useState("");
 
   async function download() {
     setDownloading(true);
-    setError("");
     try {
       const query = new URLSearchParams({ plantCode, binNo, materialId });
-      const fileName = stackCardFileName(plantCode, binNo, materialCode);
+      const fileName = stackCardFileName(binNo, materialCode, category);
       await downloadFileFromUrl(`/api/reports/stack-card/pdf?${query.toString()}`, fileName, "application/pdf");
-    } catch (downloadError) {
-      setError(downloadError instanceof Error ? downloadError.message : "PDF generation failed. Please try again.");
+    } catch (error) {
+      console.error("[stack-card-pdf] Download failed:", error);
+      const reason = error instanceof Error ? error.message : "Unknown error.";
+      toast.error(`PDF download failed: ${reason}`);
     } finally {
       setDownloading(false);
     }
@@ -29,6 +30,5 @@ export default function StackCardDownloadButton({ plantCode, binNo, materialId, 
       {downloading ? <Loader2 size={16} className="animate-spin"/> : <Download size={16}/>}
       {downloading ? "Generating PDF…" : "Download"}
     </button>
-    {error && <p role="alert" className="mt-1 text-xs text-red-600">{error}</p>}
   </div>;
 }
