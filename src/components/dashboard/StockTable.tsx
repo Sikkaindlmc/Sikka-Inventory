@@ -64,7 +64,7 @@ export default function StockTable({
           row.good,
           row.damage,
           row.good + row.damage,
-          Number(row.weightMT.toFixed(3))
+          row.weightMT.toFixed(3)
         ])
       ];
       const file = await saveDownload(

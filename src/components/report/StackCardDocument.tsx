@@ -95,7 +95,7 @@ export default function StackCardDocument({ data, selectedPages }: { data: Stack
   const cards = Array.isArray(data) ? data : [data];
   const firstCard = cards[0];
   const pages = cards.flatMap(card => {
-    const rows = buildStackCardDisplayRows(card.rows, card.material.qtyType, card.material.packWeight);
+    const rows = buildStackCardDisplayRows(card.rows);
     return splitStackCardRows(rows, STACK_CARD_ROWS_PER_PAGE).map(pageRows => ({ card, pageRows }));
   });
   const selectedPageSet = selectedPages ? new Set(selectedPages) : null;

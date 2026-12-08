@@ -1,4 +1,6 @@
 import { normalizeDuplicateValue } from "@/lib/duplicateValidation";
+import { getLatestCardBalance } from "@/lib/stockCalc";
+import type { StockMovement } from "@/lib/stockCalc";
 
 export type CategoryMasterReference = {
   _id: unknown;
@@ -36,11 +38,16 @@ export type TransactionBalanceGroup = {
 export type StackCardCategoryBalance<TCard extends StackCardReference> = {
   card: TCard;
   balance: number;
+  weightMT: number;
   weightBalanceQty: number;
   explicitWeightKg: number;
   hasTransactions: boolean;
   categoryId: string | null;
   categoryName: string;
+};
+
+export type StackCardLedgerTransaction = StackCardReference & StockMovement & {
+  stackCardId?: unknown;
 };
 
 const standardCategoryAliases: Record<string, string> = {
@@ -107,6 +114,49 @@ export function stackCardCategoryIdentity(record: {
   ]);
 }
 
+export function buildStackCardLedgerBalances<
+  TCard extends StackCardReference,
+  TTransaction extends StackCardLedgerTransaction
+>(
+  cards: TCard[],
+  transactions: TTransaction[],
+  categories: CategoryMasterReference[],
+  materialsById: ReadonlyMap<string, { qtyType: string; packWeight: number }>,
+  asOf: Date | string
+): StackCardCategoryBalance<TCard>[] {
+  const transactionsByCard = new Map<string, TTransaction[]>();
+  const cardIds = new Set(cards.map(card => String(card._id)));
+  const cardIdsByIdentity = new Map(cards.map(card => [
+    stackCardCategoryIdentity(card),
+    String(card._id)
+  ]));
+
+  for (const transaction of transactions) {
+    const linkedCardId = transaction.stackCardId == null ? "" : String(transaction.stackCardId);
+    const cardId = linkedCardId
+      ? cardIds.has(linkedCardId) ? linkedCardId : ""
+      : cardIdsByIdentity.get(stackCardCategoryIdentity(transaction)) || "";
+    if (!cardId) continue;
+    const group = transactionsByCard.get(cardId) || [];
+    group.push(transaction);
+    transactionsByCard.set(cardId, group);
+  }
+
+  return buildStackCardCategoryBalances(cards, [], categories).map(stock => {
+    const ledger = transactionsByCard.get(String(stock.card._id)) || [];
+    const material = materialsById.get(String(stock.card.materialId));
+    const latest = material
+      ? getLatestCardBalance(ledger, material.qtyType, material.packWeight, asOf)
+      : { balance: 0, weightMT: 0 };
+    return {
+      ...stock,
+      balance: latest.balance,
+      weightMT: latest.weightMT,
+      hasTransactions: ledger.some(transaction => !transaction.isDeleted)
+    };
+  });
+}
+
 export function buildStackCardCategoryBalances<TCard extends StackCardReference>(
   cards: TCard[],
   transactionGroups: TransactionBalanceGroup[],
@@ -158,6 +208,7 @@ export function buildStackCardCategoryBalances<TCard extends StackCardReference>
     return {
       card,
       balance: stock?.balance || 0,
+      weightMT: 0,
       weightBalanceQty: stock?.weightBalanceQty || 0,
       explicitWeightKg: stock?.explicitWeightKg || 0,
       hasTransactions: stock?.hasTransactions || false,

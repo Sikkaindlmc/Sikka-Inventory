@@ -1,5 +1,4 @@
 import type { Tx } from "@/types";
-import { weightMT } from "@/lib/weightCalc";
 
 export const STACK_CARD_COLUMNS = [
   { title: "Date", width: "9%" },
@@ -36,6 +35,10 @@ export function formatStackCardQty(value: number) {
   return Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 3 });
 }
 
+export function formatStackCardWeightMT(value: number) {
+  return Number(value || 0).toFixed(3);
+}
+
 function formatStackCardDocumentNo(tx: Tx) {
   const documentNo = tx.documentNo || "";
   if (tx.transitType !== "BIN to BIN Move") return documentNo;
@@ -56,7 +59,7 @@ function formatStackCardDocumentNo(tx: Tx) {
   return lines.join("\n");
 }
 
-export function buildStackCardDisplayRows(rows: Tx[], qtyType: string, packWeight: number): StackCardDisplayRow[] {
+export function buildStackCardDisplayRows(rows: Tx[]): StackCardDisplayRow[] {
   let previousBalance = 0;
   return rows.map(tx => {
     const opening = tx.type === "OPENING" ? tx.qty : previousBalance;
@@ -71,9 +74,7 @@ export function buildStackCardDisplayRows(rows: Tx[], qtyType: string, packWeigh
       inward: tx.type === "INWARD" ? formatStackCardQty(tx.qty) : "",
       outward: tx.type === "OUTWARD" ? formatStackCardQty(tx.qty) : "",
       balance: formatStackCardQty(balance),
-      weightMT: tx.balanceWeight !== undefined
-        ? formatStackCardQty(tx.balanceWeight)
-        : packWeight > 0 ? formatStackCardQty(weightMT(balance, qtyType, packWeight)) : "-"
+      weightMT: tx.balanceWeight !== undefined ? formatStackCardWeightMT(tx.balanceWeight) : "-"
     };
   });
 }

@@ -5,7 +5,7 @@ import { apiError, allowedPlantFilter, requireUser } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { BinRange, Material, StackCard, Transaction, TransactionAudit, TransitTypeEntry } from "@/lib/models";
 import { movementSchema, stackCardMatchesMovementSelection } from "@/lib/validation";
-import { checkOutwardTimeline, checkOutwardWeightTimeline, quantityWeightKg } from "@/lib/stockCalc";
+import { checkOutwardTimeline, checkOutwardWeightTimeline, movementSign, movementWeightKg } from "@/lib/stockCalc";
 import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
 import { INVALID_OUTWARD_QUANTITY, isBinToBinTransfer } from "@/lib/transitType";
 import { materialPlantFilter } from "@/lib/materialPlants";
@@ -29,10 +29,9 @@ async function currentWeightBalanceKg(
   session: mongoose.ClientSession
 ) {
   const rows = await Transaction.find({ ...filter, isDeleted: { $ne: true } })
-    .select("type qty weightKg isDeleted").session(session).lean();
+    .select("type qty weightKg shortageKg isDeleted").session(session).lean();
   return rows.reduce((total, transaction) => {
-    const weightKg = transaction.weightKg ?? quantityWeightKg(transaction.qty, qtyType, packWeightKg);
-    return total + weightKg * (transaction.type === "OUTWARD" ? -1 : 1);
+    return total + movementWeightKg(transaction, qtyType, packWeightKg) * movementSign(transaction.type);
   }, 0);
 }
 
@@ -206,7 +205,8 @@ async function postHandler(request: Request) {
             _id: newTransactionId, type: input.type, dateTime: input.dateTime, qty: input.qty,
             ...(transferAccounting ? {
               balanceQtyDelta: transferAccounting.balanceQtyDelta,
-              weightKg: transferAccounting.netWeightKg
+              weightKg: transferAccounting.netWeightKg,
+              shortageKg: input.shortageKg
             } : {})
           };
           const timeline = [...laterTransactions, {
@@ -218,17 +218,13 @@ async function postHandler(request: Request) {
             const balanceWeightKg = await currentWeightBalanceKg(
               { ...base, dateTime: { $lt: input.dateTime } }, material.qtyType, material.packWeight, session
             );
-            const laterWeightTransactions = laterTransactions.map(transaction => ({
-              ...transaction,
-              weightKg: transaction.weightKg ?? quantityWeightKg(transaction.qty, material.qtyType, material.packWeight)
-            }));
             try {
               checkOutwardWeightTimeline(
-                balanceWeightKg, [...laterWeightTransactions, movement], newTransactionId,
+                balanceWeightKg, [...laterTransactions, movement], newTransactionId,
                 material.qtyType, material.packWeight
               );
             } catch {
-              throw new Error("The transfer's net weight exceeds the available source BIN weight.");
+              throw new Error("The transfer's gross weight exceeds the available source BIN weight.");
             }
           }
         }

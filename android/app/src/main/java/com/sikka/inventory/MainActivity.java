@@ -6,10 +6,12 @@ import android.content.pm.ApplicationInfo;
 import android.webkit.DownloadListener;
 import android.webkit.URLUtil;
 import android.webkit.WebView;
+import android.os.Message;
 import org.json.JSONException;
 import org.json.JSONObject;
 import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 
 public class MainActivity extends BridgeActivity {
     private static final String TAG = "SikkaInventory";
@@ -24,6 +26,15 @@ public class MainActivity extends BridgeActivity {
         );
 
         WebView webView = getBridge().getWebView();
+        webView.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
+        webView.getSettings().setSupportMultipleWindows(false);
+        webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                Log.w(TAG, "Blocked a request to open a second WebView window.");
+                return false;
+            }
+        });
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
             String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
             JSONObject detail = new JSONObject();

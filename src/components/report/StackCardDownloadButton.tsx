@@ -5,16 +5,16 @@ import { toast } from "sonner";
 import { downloadFileFromUrl } from "@/lib/nativeDownloads";
 import { stackCardFileName } from "@/lib/stackCardFileName";
 
-type Props = { plantCode: string; binNo: string; materialId: string; materialCode: string; category?: string; disabled?: boolean };
+type Props = { plantCode: string; binNo: string; materialId: string; disabled?: boolean };
 
-export default function StackCardDownloadButton({ plantCode, binNo, materialId, materialCode, category = "Stack Card", disabled = false }: Props) {
+export default function StackCardDownloadButton({ plantCode, binNo, materialId, disabled = false }: Props) {
   const [downloading, setDownloading] = useState(false);
 
   async function download() {
     setDownloading(true);
     try {
       const query = new URLSearchParams({ plantCode, binNo, materialId });
-      const fileName = stackCardFileName(binNo, materialCode, category);
+      const fileName = stackCardFileName(plantCode, binNo);
       await downloadFileFromUrl(`/api/reports/stack-card/pdf?${query.toString()}`, fileName, "application/pdf");
     } catch (error) {
       console.error("[stack-card-pdf] Download failed:", error);

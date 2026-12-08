@@ -35,6 +35,7 @@ self.addEventListener("fetch", event => {
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
 
   const url = new URL(request.url);
+  if (url.pathname.startsWith("/api/") && /\/pdf(?:\/|$)/i.test(url.pathname)) return;
   if (url.pathname.startsWith("/api/")) {
     event.respondWith(fetch(request).catch(() => new Response(
       JSON.stringify({ success: false, code: "OFFLINE", message: "You are offline. Reconnect and try again.", data: null }),

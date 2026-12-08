@@ -5,6 +5,6 @@ function safeFilePart(value: string) {
     .replace(/[. ]+$/g, "");
 }
 
-export function stackCardFileName(binNo: string, materialCode: string, category: string) {
-  return `${safeFilePart(binNo)}-${safeFilePart(materialCode)}-${safeFilePart(category)}.pdf`;
+export function stackCardFileName(plantCode: string, binNo: string) {
+  return `StackCard_${safeFilePart(plantCode).replace(/\s+/g, "_")}_${safeFilePart(binNo).replace(/\s+/g, "_")}.pdf`;
 }

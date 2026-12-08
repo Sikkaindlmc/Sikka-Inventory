@@ -6,7 +6,7 @@ import { connectDB } from "@/lib/db";
 import { parseBinCode } from "@/lib/binCode";
 import { materialPlantFilter } from "@/lib/materialPlants";
 import { Material, Plant, StackCard, Transaction } from "@/lib/models";
-import { calculateRunningBalance, calculateRunningWeight } from "@/lib/stockCalc";
+import { getLatestCardBalance } from "@/lib/stockCalc";
 import { withApiResponse } from "@/lib/apiResponse";
 
 const querySchema = z.object({
@@ -81,13 +81,8 @@ async function getHandler(request: Request) {
 
     const items = sortedCards.map(stackCard => {
       const cardTransactions = transactionsByCard.get(String(stackCard._id)) ?? [];
-      const quantityRows = calculateRunningBalance(cardTransactions);
-      const weightRows = calculateRunningWeight(cardTransactions, material.qtyType, material.packWeight);
-      const rows = quantityRows.map((transaction, index) => ({
-        ...transaction,
-        balanceWeight: weightRows[index].balanceWeight
-      }));
-      return { stackCard, plant, material, rows, balance: rows.at(-1)?.balance ?? 0 };
+      const calculated = getLatestCardBalance(cardTransactions, material.qtyType, material.packWeight);
+      return { stackCard, plant, material, rows: calculated.rows, balance: calculated.balance };
     });
 
     return NextResponse.json({ items });

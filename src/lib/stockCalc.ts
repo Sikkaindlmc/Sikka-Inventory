@@ -4,12 +4,18 @@ export type StockMovement = {
   qty: number;
   balanceQtyDelta?: number;
   weightKg?: number;
+  shortageKg?: number;
   dateTime: Date | string;
   isDeleted?: boolean;
 };
 export function movementSign(type: StockMovement["type"]) { return type === "OUTWARD" ? -1 : 1; }
 export function movementQuantity(transaction: StockMovement) {
   return transaction.balanceQtyDelta ?? transaction.qty;
+}
+export function movementWeightKg(transaction: StockMovement, qtyType: string, packWeightKg: number) {
+  const hasExplicitWeight = transaction.weightKg !== undefined;
+  const weightKg = transaction.weightKg ?? quantityWeightKg(transaction.qty, qtyType, packWeightKg);
+  return weightKg + (transaction.type === "OUTWARD" && hasExplicitWeight ? transaction.shortageKg || 0 : 0);
 }
 export function calculateRunningBalance<T extends StockMovement>(transactions: T[], openingBalance = 0) {
   let balance = openingBalance;
@@ -42,7 +48,7 @@ export function negativeWeightDate(
     new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime() || String(a._id).localeCompare(String(b._id))
   );
   for (const transaction of ordered) {
-    const weightKg = transaction.weightKg ?? quantityWeightKg(transaction.qty, qtyType, packWeightKg);
+    const weightKg = movementWeightKg(transaction, qtyType, packWeightKg);
     balanceKg += weightKg * movementSign(transaction.type);
     if (balanceKg < -1e-8) return transaction.dateTime;
   }
@@ -70,7 +76,7 @@ export function checkOutwardWeightTimeline(
 ) {
   let balanceKg = openingBalanceKg;
   for (const transaction of timeline) {
-    const weightKg = transaction.weightKg ?? quantityWeightKg(transaction.qty, qtyType, packWeightKg);
+    const weightKg = movementWeightKg(transaction, qtyType, packWeightKg);
     balanceKg += weightKg * movementSign(transaction.type);
     if (balanceKg < -1e-8) {
       if (String(transaction._id) === String(candidateId)) throw new Error("Outward weight exceeds available stock.");
@@ -95,11 +101,57 @@ export function calculateRunningWeight<T extends StockMovement>(
     .sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime() || String(a._id).localeCompare(String(b._id)))
     .map(transaction => {
       if (!transaction.isDeleted) {
-        const weight = transaction.weightKg ?? quantityWeightKg(transaction.qty, qtyType, packWeightKg);
+        const weight = movementWeightKg(transaction, qtyType, packWeightKg);
         balanceKg += weight * movementSign(transaction.type);
       }
       return { ...transaction, balanceWeight: balanceKg / 1000 };
     });
+}
+
+type StackCardWeightRow = Pick<StockMovement, "dateTime" | "isDeleted"> & { balanceWeight: number };
+
+export function getStackCardWeight(
+    card: { rows: StackCardWeightRow[] },
+    asOfDate?: Date | string
+) {
+    const asOfTime = asOfDate === undefined ? Number.POSITIVE_INFINITY : new Date(asOfDate).getTime();
+    if (!Number.isFinite(asOfTime) && asOfTime !== Number.POSITIVE_INFINITY) {
+      throw new Error("Invalid Stack Card balance date.");
+    }
+    const latest = card.rows.reduce<StackCardWeightRow | undefined>((current, row) => {
+      const rowTime = new Date(row.dateTime).getTime();
+      return row.isDeleted || !Number.isFinite(rowTime) || rowTime > asOfTime ? current : row;
+    }, undefined);
+    return latest?.balanceWeight ?? 0;
+}
+
+export function getLatestCardBalance<T extends StockMovement>(
+  transactions: T[],
+  qtyType: string,
+  packWeightKg: number,
+  asOf?: Date | string
+) {
+  const asOfTime = asOf === undefined ? Number.POSITIVE_INFINITY : new Date(asOf).getTime();
+  if (!Number.isFinite(asOfTime) && asOfTime !== Number.POSITIVE_INFINITY) {
+    throw new Error("Invalid Stack Card balance date.");
+  }
+  const relevantTransactions = transactions.filter(transaction =>
+    new Date(transaction.dateTime).getTime() <= asOfTime
+  );
+  const quantityRows = calculateRunningBalance(relevantTransactions);
+  const weightRows = calculateRunningWeight(relevantTransactions, qtyType, packWeightKg);
+  const rows = quantityRows.map((transaction, index) => ({
+    ...transaction,
+    balanceWeight: weightRows[index].balanceWeight
+  }));
+  return {
+    rows,
+    balance: rows.reduce<typeof rows[number] | undefined>(
+      (current, row) => row.isDeleted ? current : row,
+      undefined
+    )?.balance ?? 0,
+    weightMT: getStackCardWeight({ rows }, asOf)
+  };
 }
 
 export function categoryTotals(values: Record<string, number>) {

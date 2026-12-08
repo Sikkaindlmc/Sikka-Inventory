@@ -47,7 +47,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const pagesValue = url.searchParams.get("pages");
     const totalPages = stackCardPageCount(result.map(card =>
-      buildStackCardDisplayRows(card.rows, card.material.qtyType, card.material.packWeight).length
+      buildStackCardDisplayRows(card.rows).length
     ));
     const selectedPages = pagesValue === null ? undefined : parseStackCardPageRange(pagesValue, totalPages);
     registerStackCardFont(path.resolve(process.cwd(), "public", "fonts", "Kalam-Regular.ttf"));
@@ -55,15 +55,15 @@ export async function GET(request: Request) {
     const buffer = await renderToBuffer(document);
     const firstCard = result[0];
     const fileName = stackCardFileName(
-      firstCard.stackCard.binNo,
-      firstCard.material.materialCode,
-      firstCard.stackCard.category
+      firstCard.stackCard.plantCode,
+      firstCard.stackCard.binNo
     );
+    const disposition = url.searchParams.get("inline") === "1" ? "inline" : "attachment";
 
     return new Response(new Uint8Array(buffer), {
       headers: {
         "Cache-Control": "private, no-store",
-        "Content-Disposition": `attachment; filename="${fileName}"`,
+        "Content-Disposition": `${disposition}; filename="${fileName}"`,
         "Content-Length": String(buffer.byteLength),
         "Content-Type": "application/pdf",
         "X-Content-Type-Options": "nosniff"

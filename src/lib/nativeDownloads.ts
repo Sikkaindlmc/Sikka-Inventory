@@ -4,7 +4,6 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import { toast } from "sonner";
 
 type NativeDownloadResult = { uri: string; fileName: string };
-type NativeDownloadQueued = { downloadId: number; fileName: string };
 type SavedDownload = {
   native: boolean;
   uri?: string;
@@ -15,7 +14,7 @@ type SavedDownload = {
 };
 type NativeDownloadBridge = {
   saveFile(options: { data: string; fileName: string; mimeType: string }): Promise<NativeDownloadResult>;
-  downloadUrl(options: { url: string; fileName: string; mimeType: string }): Promise<NativeDownloadQueued>;
+  downloadUrl(options: { url: string; fileName: string; mimeType: string }): Promise<NativeDownloadResult>;
   openAppSettings(): Promise<void>;
   openFile(options: { uri: string; mimeType: string }): Promise<void>;
   shareFile(options: { uri: string; mimeType: string; title: string }): Promise<void>;
@@ -37,10 +36,13 @@ export function printCurrentPage(title: string) {
   return Promise.resolve();
 }
 
-export function usesWebShareForFiles() {
-  const isAppleMobile = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+function isAppleMobileDevice() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  return isAppleMobile && typeof navigator.share === "function";
+}
+
+export function usesWebShareForFiles() {
+  return isAppleMobileDevice() && typeof navigator.share === "function";
 }
 
 async function blobToBase64(blob: Blob) {
@@ -58,6 +60,9 @@ async function blobToBase64(blob: Blob) {
 
 export async function saveDownload(blob: Blob, fileName: string, mimeType: string): Promise<SavedDownload> {
   if (Capacitor.isNativePlatform()) {
+    if (mimeType.toLowerCase() === "application/pdf") {
+      throw new Error("PDF files must be downloaded from the authenticated server URL.");
+    }
     const result = await NativeDownloads.saveFile({ data: await blobToBase64(blob), fileName, mimeType });
     return { native: true, ...result, mimeType };
   }
@@ -126,24 +131,42 @@ export async function downloadFileFromUrl(url: string, fileName: string, mimeTyp
 
   if (Capacitor.isNativePlatform()) {
     if (target.protocol !== "https:") throw new Error("Secure downloads require HTTPS.");
-    const saved = await saveDownload(await fetchDownloadBlob(target.href, mimeType), fileName, mimeType);
-    notifyNativeDownload(saved, "Stack Card");
-    return;
+    const saved = await NativeDownloads.downloadUrl({ url: target.href, fileName, mimeType });
+    const result: SavedDownload = { native: true, ...saved, mimeType };
+    notifyNativeDownload(result, "Stack Card");
+    return {};
   }
 
-  const blob = await fetchDownloadBlob(target.href, mimeType);
-  const saved = await saveDownload(blob, fileName, mimeType);
-  if (saved.shared) return;
-  toast.message(`Download started: ${fileName}`);
-}
+  if (isAppleMobileDevice()) {
+    if (typeof navigator.share === "function") {
+      const blob = await fetchDownloadBlob(target.href, mimeType);
+      const file = new File([blob], fileName, { type: mimeType });
+      if (navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: fileName });
+          toast.success("Stack Card PDF shared. Choose Save to Files to keep a copy.");
+          return {};
+        } catch (error) {
+          if (error instanceof DOMException && error.name === "AbortError") {
+            toast.message("PDF sharing was canceled; no file was saved.");
+            return {};
+          }
+          throw error;
+        }
+      }
+    }
+    return { fallbackUrl: target.href };
+  }
 
-export async function shareUrlForNativePrint(url: string, fileName: string, mimeType: string, title: string) {
-  if (!Capacitor.isNativePlatform()) throw new Error("Native file sharing is only available in the app.");
-  const target = downloadTarget(url);
-  if (target.protocol !== "https:") throw new Error("Secure downloads require HTTPS.");
-  const saved = await saveDownload(await fetchDownloadBlob(target.href, mimeType), fileName, mimeType);
-  if (!saved.uri) throw new Error("The PDF could not be saved for sharing.");
-  await NativeDownloads.shareFile({ uri: saved.uri, mimeType, title });
+  const link = document.createElement("a");
+  link.href = target.href;
+  link.download = fileName;
+  link.type = mimeType;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  toast.message(`PDF download started: ${fileName}`);
+  return {};
 }
 
 export function notifyNativeDownload(file: SavedDownload, label: string) {
@@ -202,7 +225,7 @@ async function handleWebViewDownload(download: WebViewDownload) {
     throw new Error("Only HTTPS downloads are allowed.");
   }
 
-  if (url.protocol === "blob:" || url.protocol === "data:" || url.origin === window.location.origin) {
+  if (url.protocol === "blob:" || url.protocol === "data:") {
     const response = await fetch(url.href, { credentials: "include" });
     if (!response.ok) throw new Error(`The download failed with HTTP ${response.status}.`);
     const blob = await response.blob();
@@ -218,7 +241,7 @@ async function handleWebViewDownload(download: WebViewDownload) {
     fileName: download.fileName,
     mimeType: download.mimeType || "application/octet-stream"
   });
-  toast.message(`Download started: ${queued.fileName}. Android will show a notification when it is ready.`);
+  notifyNativeDownload({ native: true, ...queued, mimeType: download.mimeType || "application/octet-stream" }, "Report");
 }
 
 export function installNativeDownloadHandling() {

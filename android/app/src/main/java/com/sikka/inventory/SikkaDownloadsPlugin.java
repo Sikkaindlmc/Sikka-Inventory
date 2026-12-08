@@ -2,10 +2,13 @@ package com.sikka.inventory;
 
 import android.Manifest;
 import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -20,6 +23,7 @@ import android.webkit.WebSettings;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.FileProvider;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -32,19 +36,23 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.HashMap;
+import java.util.Map;
 
 @CapacitorPlugin(
     name = "SikkaDownloads",
     permissions = {
         @Permission(
             alias = "storage",
-            strings = { Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE }
+                strings = { Manifest.permission.WRITE_EXTERNAL_STORAGE }
         )
     }
 )
 public class SikkaDownloadsPlugin extends Plugin {
     private static final String TAG = "SikkaDownloads";
     private static final String STORAGE_PERMISSION_DENIED = "STORAGE_PERMISSION_DENIED";
+    private final Map<Long, PluginCall> pendingDownloads = new HashMap<>();
+    private BroadcastReceiver downloadReceiver;
 
     @PluginMethod
     public void saveFile(PluginCall call) {
@@ -95,8 +103,7 @@ public class SikkaDownloadsPlugin extends Plugin {
     }
 
     private boolean canShowPermissionRationale() {
-        return ActivityCompat.shouldShowRequestPermissionRationale(getActivity(), Manifest.permission.READ_EXTERNAL_STORAGE)
-            || ActivityCompat.shouldShowRequestPermissionRationale(getActivity(), Manifest.permission.WRITE_EXTERNAL_STORAGE);
+        return ActivityCompat.shouldShowRequestPermissionRationale(getActivity(), Manifest.permission.WRITE_EXTERNAL_STORAGE);
     }
 
     private void rejectStoragePermission(PluginCall call) {
@@ -197,6 +204,7 @@ public class SikkaDownloadsPlugin extends Plugin {
         }
 
         try {
+            ensureDownloadReceiver();
             DownloadManager.Request request = new DownloadManager.Request(uri)
                 .setTitle(fileName)
                 .setDescription("Sikka Inventory report")
@@ -210,14 +218,79 @@ public class SikkaDownloadsPlugin extends Plugin {
             WebSettings settings = getBridge().getWebView().getSettings();
             request.addRequestHeader("User-Agent", settings.getUserAgentString());
             long downloadId = manager.enqueue(request);
-            JSObject result = new JSObject();
-            result.put("downloadId", downloadId);
-            result.put("fileName", fileName);
-            call.resolve(result);
-        } catch (IllegalArgumentException error) {
-            Log.e(TAG, "Could not queue a WebView download.", error);
+            synchronized (pendingDownloads) {
+                pendingDownloads.put(downloadId, call);
+            }
+        } catch (Exception error) {
+            Log.e(TAG, "Could not start the download.", error);
             call.reject("Unable to start the download.", error);
         }
+    }
+
+    private void ensureDownloadReceiver() {
+        if (downloadReceiver != null) return;
+        downloadReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (!DownloadManager.ACTION_DOWNLOAD_COMPLETE.equals(intent.getAction())) return;
+                long downloadId = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+                PluginCall call;
+                synchronized (pendingDownloads) {
+                    call = pendingDownloads.remove(downloadId);
+                }
+                if (call == null) return;
+
+                DownloadManager manager = (DownloadManager) getContext().getSystemService(Context.DOWNLOAD_SERVICE);
+                if (manager == null) {
+                    call.reject("Android Downloads is unavailable.");
+                    return;
+                }
+                try (Cursor cursor = manager.query(new DownloadManager.Query().setFilterById(downloadId))) {
+                    if (cursor == null || !cursor.moveToFirst()) {
+                        call.reject("Android could not confirm the downloaded file.");
+                        return;
+                    }
+                    int status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                    if (status != DownloadManager.STATUS_SUCCESSFUL) {
+                        int reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
+                        manager.remove(downloadId);
+                        call.reject("Android could not download the file (DownloadManager reason " + reason + ").");
+                        return;
+                    }
+
+                    Uri fileUri = manager.getUriForDownloadedFile(downloadId);
+                    if (fileUri == null) {
+                        call.reject("Android completed the download but did not provide a file to open.");
+                        return;
+                    }
+                    JSObject result = new JSObject();
+                    result.put("uri", fileUri.toString());
+                    result.put("fileName", cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)));
+                    call.resolve(result);
+                } catch (Exception error) {
+                    Log.e(TAG, "Could not finish the downloaded file.", error);
+                    call.reject("Unable to verify the downloaded file.", error);
+                }
+            }
+        };
+        ContextCompat.registerReceiver(
+            getContext(),
+            downloadReceiver,
+            new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        );
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        if (downloadReceiver != null) {
+            getContext().unregisterReceiver(downloadReceiver);
+            downloadReceiver = null;
+        }
+        synchronized (pendingDownloads) {
+            pendingDownloads.clear();
+        }
+        super.handleOnDestroy();
     }
 
     @PluginMethod

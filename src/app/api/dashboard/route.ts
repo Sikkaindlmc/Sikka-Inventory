@@ -6,10 +6,9 @@ import { CategoryMaster, Material, Plant, StackCard, Transaction } from "@/lib/m
 import { endOfLocalDay } from "@/lib/date";
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantCodes, materialPlantFilter, materialPlantsFilter } from "@/lib/materialPlants";
-import { aggregateWeightMT, stockBalanceAccumulators } from "@/lib/stockAggregation";
 import { normalizeDuplicateValue } from "@/lib/duplicateValidation";
 import { buildPlantCategoryBalances } from "@/lib/dashboardCategories";
-import { buildStackCardCategoryBalances, standardCategoryBucket } from "@/lib/stackCardCategoryStock";
+import { buildStackCardLedgerBalances, standardCategoryBucket } from "@/lib/stackCardCategoryStock";
 import { aggregateDashboardProductRows } from "@/lib/dashboardStockRows";
 
 async function getHandler(request: Request) {
@@ -38,18 +37,9 @@ async function getHandler(request: Request) {
     const offset = z.coerce.number().int().min(-840).max(840).parse(url.searchParams.get("timezoneOffset") || "0");
     const end = endOfLocalDay(date, offset);
     const plantIds = selectedPlants.map(plant => plant._id);
-    const [cards, transactionGroups, categoryRecords] = targetPlantCodes.length ? await Promise.all([
+    const [cards, transactions, categoryRecords] = targetPlantCodes.length ? await Promise.all([
       StackCard.find({ plantCode: { $in: targetPlantCodes } }).lean(),
-      Transaction.aggregate([
-        { $match: { ...plantFilter, isDeleted: { $ne: true }, dateTime: { $lte: end } } },
-        { $group: {
-          _id: {
-            stackCardId: { $ifNull: ["$stackCardId", null] },
-            plantCode: "$plantCode", binNo: "$binNo", materialId: "$materialId", category: "$category"
-          },
-          ...stockBalanceAccumulators()
-        } }
-      ]),
+      Transaction.find({ ...plantFilter, isDeleted: { $ne: true }, dateTime: { $lte: end } }).lean(),
       CategoryMaster.find({ plantId: { $in: plantIds } })
         .select("_id plantId categoryName historicalNames status")
         .lean()
@@ -59,8 +49,8 @@ async function getHandler(request: Request) {
       ...category,
       plantCode: plantCodeById.get(String(category.plantId)) || ""
     }));
-    const cardBalances = buildStackCardCategoryBalances(cards, transactionGroups, categories);
     const materialsById = new Map(materials.map(material => [String(material._id), material]));
+    const cardBalances = buildStackCardLedgerBalances(cards, transactions, categories, materialsById, end);
     const assignedKeys = new Set(assignedPlants.map(({ material, plantCode: code }) => `${code}:${material._id}`));
     const rowBalances = new Map<string, { good: number; damage: number; weightMT: number }>();
     for (const stock of cardBalances) {
@@ -69,10 +59,9 @@ async function getHandler(request: Request) {
       const material = materialsById.get(materialId);
       if (!material || !assignedKeys.has(key)) continue;
       const bucket = standardCategoryBucket(stock.categoryName);
-      if (bucket !== "good" && bucket !== "damage") continue;
       const current = rowBalances.get(key) || { good: 0, damage: 0, weightMT: 0 };
-      current[bucket] += stock.balance;
-      current.weightMT += aggregateWeightMT(stock.weightBalanceQty, stock.explicitWeightKg, material.qtyType, material.packWeight);
+      if (bucket === "good" || bucket === "damage") current[bucket] += stock.balance;
+      current.weightMT += stock.weightMT;
       rowBalances.set(key, current);
     }
 
@@ -91,6 +80,31 @@ async function getHandler(request: Request) {
         weightMT: stock.weightMT
       };
     });
+    const sodaAshLightRows = assignedPlants.filter(({ material }) =>
+      material.materialName.toLocaleUpperCase("en-US").includes("SODA ASH LIGHT")
+    );
+    if (process.env.NODE_ENV !== "production" && sodaAshLightRows.length) {
+      for (const { material, plantCode: materialPlantCode } of sodaAshLightRows) {
+        const materialCards = cardBalances
+          .filter(stock => stock.card.plantCode === materialPlantCode && String(stock.card.materialId) === String(material._id))
+          .map(stock => ({
+            stackCardId: String(stock.card._id),
+            binNo: stock.card.binNo,
+            category: stock.categoryName,
+            balanceQty: stock.balance,
+            weightMT: stock.weightMT.toFixed(3)
+          }));
+        console.info("[dashboard-stack-card-weights]", {
+          plantCode: materialPlantCode,
+          materialName: material.materialName,
+          asOf: end.toISOString(),
+          cards: materialCards,
+          sumWeightMT: materialCards
+            .reduce((sum, card) => sum + Number(card.weightMT), 0)
+            .toFixed(3)
+        });
+      }
+    }
     const rows = aggregateDashboardProductRows(allRows).filter(row => row.total > 0);
     const totals = rows.reduce((total, row) => ({
       good: total.good + row.good,
@@ -107,6 +121,7 @@ async function getHandler(request: Request) {
       categoriesByPlant.set(key, names);
     }
     const categoryQuantitiesByPlant = new Map<string, Map<string, number>>();
+    const categoryWeightsByPlant = new Map<string, Map<string, number>>();
     const categoryUnitsByPlant = new Map<string, Map<string, Set<string>>>();
     const plantUnits = new Map<string, Set<string>>();
     const plantBalance = new Map<string, number>();
@@ -116,13 +131,15 @@ async function getHandler(request: Request) {
       if (!material || !assignedKeys.has(`${stock.card.plantCode}:${material._id}`)) continue;
       const plantKey = normalizeDuplicateValue(stock.card.plantCode);
       plantBalance.set(plantKey, (plantBalance.get(plantKey) || 0) + stock.balance);
-      plantWeight.set(plantKey, (plantWeight.get(plantKey) || 0) +
-        aggregateWeightMT(stock.weightBalanceQty, stock.explicitWeightKg, material.qtyType, material.packWeight));
+      plantWeight.set(plantKey, (plantWeight.get(plantKey) || 0) + stock.weightMT);
       const categoryName = stock.categoryName;
       const categoryKey = normalizeDuplicateValue(categoryName);
       const quantities = categoryQuantitiesByPlant.get(plantKey) || new Map<string, number>();
       quantities.set(categoryKey, (quantities.get(categoryKey) || 0) + stock.balance);
       categoryQuantitiesByPlant.set(plantKey, quantities);
+      const weights = categoryWeightsByPlant.get(plantKey) || new Map<string, number>();
+      weights.set(categoryKey, (weights.get(categoryKey) || 0) + stock.weightMT);
+      categoryWeightsByPlant.set(plantKey, weights);
       const names = categoriesByPlant.get(plantKey) || [];
       if (!names.some(name => normalizeDuplicateValue(name) === categoryKey)) names.push(categoryName);
       categoriesByPlant.set(plantKey, names);
@@ -152,7 +169,8 @@ async function getHandler(request: Request) {
           categoriesByPlant.get(key) || [],
           categoryQuantitiesByPlant.get(key) || new Map<string, number>(),
           categoryUnits,
-          units
+          units,
+          categoryWeightsByPlant.get(key) || new Map<string, number>()
         )
       };
     });

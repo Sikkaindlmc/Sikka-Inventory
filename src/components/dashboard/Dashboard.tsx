@@ -45,7 +45,10 @@ export default function Dashboard() {
             <span className="mt-2 block w-full space-y-1">
               {plant.categories.map(category => <span key={category.categoryName} className={`flex items-center justify-between gap-3 text-[11px] ${category.quantity === 0 ? "text-slate-400" : "text-slate-600"}`}>
                 <span className="flex min-w-0 items-center gap-2"><span className={`h-1.5 w-1.5 shrink-0 rounded-full ${categoryDot(category.categoryName)} ${category.quantity === 0 ? "opacity-50" : ""}`}/><span className="truncate">{category.categoryName}</span></span>
-                <span className={`shrink-0 tabular-nums ${category.quantity === 0 ? "text-slate-400" : "font-semibold text-ink"}`}>{fmt(category.quantity)} <span className="text-[9px] font-normal text-slate-400">{category.unit}</span></span>
+                <span className={`shrink-0 text-right tabular-nums ${category.quantity === 0 ? "text-slate-400" : "font-semibold text-ink"}`}>
+                  <span className="block">{fmt(category.quantity)} <span className="text-[9px] font-normal text-slate-400">{category.unit}</span></span>
+                  <span className="block text-[9px] font-normal text-slate-400">{category.weightMT.toFixed(3)} MT</span>
+                </span>
               </span>)}
             </span>
           </span>

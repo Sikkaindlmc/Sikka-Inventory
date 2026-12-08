@@ -19,7 +19,7 @@ export type Material = { _id: string; plantCode: string; plantCodes?: string[]; 
 export type BinRange = { _id: string; plantCode: string; from: string; to: string; prefix: string; fromSequence: number; toSequence: number; active?: boolean };
 export type StockCategoryOption = { _id: string; name: string; plantId: string; plantCode: string };
 export type DashboardRow = { plantCode: string; materialId: string; materialIds: string[]; materialCode: string; materialName: string; qtyType: string; good: number; damage: number; total: number; weightMT: number };
-export type DashboardPlantTotal = { plantCode: string; plantName: string; balanceQty: number; weightMT: number; categoryCount: number; categories: { categoryName: string; quantity: number; unit: string }[] };
+export type DashboardPlantTotal = { plantCode: string; plantName: string; balanceQty: number; weightMT: number; categoryCount: number; categories: { categoryName: string; quantity: number; weightMT: number; unit: string }[] };
 export type EditHistory = {
   editedBy?: { id?: string; userId?: string; fullName?: string; name?: string; username?: string; role?: string };
   editedAt?: string;

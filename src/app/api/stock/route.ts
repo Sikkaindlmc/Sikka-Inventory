@@ -5,13 +5,13 @@ import { apiError, allowedPlantFilter, requireUser } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { BinRange, CategoryMaster, Material, Plant, StackCard, Transaction } from "@/lib/models";
 import { endOfLocalDay } from "@/lib/date";
-import { calculateRunningBalance, calculateRunningWeight } from "@/lib/stockCalc";
-import { aggregateWeightMT, stockBalanceAccumulators } from "@/lib/stockAggregation";
+import { getLatestCardBalance } from "@/lib/stockCalc";
+import { stockBalanceAccumulators } from "@/lib/stockAggregation";
 import { quantityKg } from "@/lib/weightCalc";
 import { parseBinCode } from "@/lib/binCode";
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter, materialPlantsFilter } from "@/lib/materialPlants";
-import { buildStackCardCategoryBalances, categoryNamesMatch } from "@/lib/stackCardCategoryStock";
+import { buildStackCardCategoryBalances, buildStackCardLedgerBalances, categoryNamesMatch } from "@/lib/stackCardCategoryStock";
 import { uniquePlantCategoryOptions } from "@/lib/plantCategoryOptions";
 
 async function getHandler(request: Request) {
@@ -142,11 +142,8 @@ async function getHandler(request: Request) {
         Transaction.find({ stackCardId: stackCard._id }).sort({ dateTime: 1, _id: 1 }).lean()
       ]);
       if (!plant || !material) throw new Error("Plant or material not found.");
-      const quantityRows = calculateRunningBalance(transactions);
-      const weightRows = calculateRunningWeight(transactions, material.qtyType, material.packWeight);
-      const rows = quantityRows.map((tx, index) => ({ ...tx, balanceWeight: weightRows[index].balanceWeight }));
-      const balance = rows.at(-1)?.balance || 0;
-      return NextResponse.json({ stackCard, plant, material, rows, balance });
+      const calculated = getLatestCardBalance(transactions, material.qtyType, material.packWeight);
+      return NextResponse.json({ stackCard, plant, material, rows: calculated.rows, balance: calculated.balance });
     }
 
     const date = z.coerce.date().parse(url.searchParams.get("date") || new Date());
@@ -167,18 +164,9 @@ async function getHandler(request: Request) {
       match.materialId = objectId;
       cardFilter.materialId = objectId;
     }
-    const [cards, transactionGroups, plant] = await Promise.all([
+    const [cards, transactions, plant] = await Promise.all([
       StackCard.find(cardFilter).lean(),
-      Transaction.aggregate([
-        { $match: match },
-        { $group: {
-          _id: {
-            stackCardId: { $ifNull: ["$stackCardId", null] },
-            plantCode: "$plantCode", binNo: "$binNo", materialId: "$materialId", category: "$category"
-          },
-          ...stockBalanceAccumulators()
-        } }
-      ]),
+      Transaction.find(match).sort({ dateTime: 1, _id: 1 }).lean(),
       Plant.findOne({ ...plantFilter, plantCode }).select("_id").lean()
     ]);
     if (!plant) throw new Error("Plant not found.");
@@ -187,12 +175,10 @@ async function getHandler(request: Request) {
       cards.length ? Material.find({ _id: { $in: cards.map(card => card.materialId) } })
         .select("materialCode materialName qtyType packWeight").lean() : []
     ]);
-    const balances = buildStackCardCategoryBalances(
-      cards,
-      transactionGroups,
-      categoryRecords.map(record => ({ ...record, plantCode }))
-    ).filter(stock => stock.hasTransactions);
     const materialsById = new Map(materials.map(material => [String(material._id), material]));
+    const balances = buildStackCardLedgerBalances(
+      cards, transactions, categoryRecords.map(record => ({ ...record, plantCode })), materialsById, end
+    ).filter(stock => stock.hasTransactions);
     const grouped = new Map<string, {
       plantCode: string;
       binNo: string;
@@ -213,7 +199,7 @@ async function getHandler(request: Request) {
       const current = grouped.get(key);
       if (current) {
         current.quantity += stock.balance;
-        current.weightMT += aggregateWeightMT(stock.weightBalanceQty, stock.explicitWeightKg, material.qtyType, material.packWeight);
+        current.weightMT += stock.weightMT;
       } else {
         grouped.set(key, {
           plantCode: stock.card.plantCode,
@@ -223,7 +209,7 @@ async function getHandler(request: Request) {
           qtyType: material.qtyType,
           category: stock.categoryName,
           quantity: stock.balance,
-          weightMT: aggregateWeightMT(stock.weightBalanceQty, stock.explicitWeightKg, material.qtyType, material.packWeight),
+          weightMT: stock.weightMT,
           binPrefix: stock.card.binPrefix || "",
           binSequence: stock.card.binSequence || 0
         });

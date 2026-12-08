@@ -4,8 +4,7 @@ import { allowedPlantFilter, apiError, requireUser } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { endOfLocalDay } from "@/lib/date";
 import { CategoryMaster, Material, Plant, StackCard, Transaction } from "@/lib/models";
-import { aggregateWeightMT, stockBalanceAccumulators } from "@/lib/stockAggregation";
-import { buildStackCardCategoryBalances } from "@/lib/stackCardCategoryStock";
+import { buildStackCardLedgerBalances } from "@/lib/stackCardCategoryStock";
 import { withApiResponse } from "@/lib/apiResponse";
 
 async function getHandler(request: Request) {
@@ -21,29 +20,19 @@ async function getHandler(request: Request) {
     const plantFilter = allowedPlantFilter(user, plantCode);
     const plant = await Plant.findOne({ ...plantFilter, plantCode, active: true }).select("plantCode companyName _id").lean();
     if (!plant) throw new Error("Choose an active plant you have access to.");
-    const [cards, transactionGroups, categoryRecords] = await Promise.all([
+    const [cards, transactions, categoryRecords] = await Promise.all([
       StackCard.find({ plantCode }).lean(),
-      Transaction.aggregate([
-        { $match: { plantCode, isDeleted: { $ne: true }, dateTime: { $lte: end } } },
-        { $group: {
-          _id: {
-            stackCardId: { $ifNull: ["$stackCardId", null] },
-            plantCode: "$plantCode", binNo: "$binNo", materialId: "$materialId", category: "$category"
-          },
-          ...stockBalanceAccumulators()
-        } }
-      ]),
+      Transaction.find({ plantCode, isDeleted: { $ne: true }, dateTime: { $lte: end } }).lean(),
       CategoryMaster.find({ plantId: plant._id }).select("_id plantId categoryName historicalNames status").lean()
     ]);
-    const cardBalances = buildStackCardCategoryBalances(cards, transactionGroups, categoryRecords.map(category => ({
-      ...category,
-      plantCode
-    })));
-    const materialIds = Array.from(new Set(cardBalances.map(stock => String(stock.card.materialId))));
+    const materialIds = Array.from(new Set(cards.map(card => String(card.materialId))));
     const materials = materialIds.length
       ? await Material.find({ _id: { $in: materialIds } }).select("materialCode materialName qtyType packWeight").lean()
       : [];
     const materialsById = new Map(materials.map(material => [String(material._id), material]));
+    const cardBalances = buildStackCardLedgerBalances(
+      cards, transactions, categoryRecords.map(category => ({ ...category, plantCode })), materialsById, end
+    );
     const grouped = new Map<string, {
       plantCode: string;
       binNo: string;
@@ -66,7 +55,7 @@ async function getHandler(request: Request) {
       const current = grouped.get(key);
       if (current) {
         current.balanceQty += stock.balance;
-        current.weightMT += aggregateWeightMT(stock.weightBalanceQty, stock.explicitWeightKg, material.qtyType, material.packWeight);
+        current.weightMT += stock.weightMT;
       } else {
         grouped.set(key, {
           plantCode,
@@ -76,7 +65,7 @@ async function getHandler(request: Request) {
           category: stock.categoryName,
           balanceQty: stock.balance,
           qtyType: material.qtyType,
-          weightMT: aggregateWeightMT(stock.weightBalanceQty, stock.explicitWeightKg, material.qtyType, material.packWeight),
+          weightMT: stock.weightMT,
           sortPrefix: stock.card.binPrefix,
           sortSequence: stock.card.binSequence
         });

@@ -72,7 +72,7 @@ export default function StackCardReport() {
         <button type="submit" disabled={!filtersComplete} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-forest px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-forest/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300">
           <Search size={16}/>{t("Preview Stack Card")}
         </button>
-        <StackCardDownloadButton plantCode={plantCode} binNo={binNo} materialId={materialId} materialCode={selectedMaterial?.materialCode || materialId} category={firstSelectedCard?.category || "Stack Card"} disabled={!filtersComplete}/>
+        <StackCardDownloadButton plantCode={plantCode} binNo={binNo} materialId={materialId} disabled={!filtersComplete}/>
       </div>
     </form></Panel>
     {!filtersComplete && <Panel><EmptyState title="Choose Stack Card filters" note="Choose a plant, BIN and material to find the Stack Card."/></Panel>}

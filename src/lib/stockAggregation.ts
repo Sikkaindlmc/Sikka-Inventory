@@ -1,5 +1,3 @@
-import { weightMT } from "@/lib/weightCalc";
-
 export function stockBalanceAccumulators() {
   const inbound = { $in: ["$type", ["OPENING", "INWARD"]] };
   const quantity = { $ifNull: ["$balanceQtyDelta", "$qty"] };
@@ -15,7 +13,13 @@ export function stockBalanceAccumulators() {
     $cond: [
       { $eq: [{ $type: "$weightKg" }, "missing"] },
       0,
-      { $cond: [inbound, "$weightKg", { $multiply: ["$weightKg", -1] }] }
+      {
+        $cond: [
+          inbound,
+          "$weightKg",
+          { $multiply: [{ $add: ["$weightKg", { $ifNull: ["$shortageKg", 0] }] }, -1] }
+        ]
+      }
     ]
   };
   return {
@@ -23,13 +27,4 @@ export function stockBalanceAccumulators() {
     weightBalanceQty: { $sum: signedFallbackWeightQuantity },
     explicitWeightKg: { $sum: signedExplicitWeight }
   };
-}
-
-export function aggregateWeightMT(
-  fallbackQuantity: number,
-  explicitWeightKg: number,
-  qtyType: string,
-  packWeightKg: number
-) {
-  return weightMT(fallbackQuantity, qtyType, packWeightKg) + explicitWeightKg / 1000;
 }

@@ -78,7 +78,7 @@ export default function StackCardPreviewModal({ stackCardId, plantCode, binNo, m
         <StackCardHtmlPreview
           data={cards}
           downloadUrl={stackCardId
-            ? `/api/reports/stack-card/pdf?${new URLSearchParams({ stackCardId, ...(purpose ? { purpose } : {}) }).toString()}`
+            ? `/api/stack-cards/${encodeURIComponent(stackCardId)}/pdf?${new URLSearchParams(purpose ? { purpose } : {}).toString()}`
             : `/api/reports/stack-card/pdf?plantCode=${encodeURIComponent(plantCode || "")}&binNo=${encodeURIComponent(binNo || "")}&materialId=${encodeURIComponent(materialId || "")}`}
           onClose={onClose}
         />

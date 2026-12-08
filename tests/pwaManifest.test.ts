@@ -54,6 +54,7 @@ test("PWA install event is captured before hydration and the service worker hand
   assert.match(serviceWorker, /\/manifest\.json/);
   assert.match(serviceWorker, /\/icons\/icon-192\.png/);
   assert.match(serviceWorker, /\/icons\/icon-512\.png/);
+  assert.match(serviceWorker, /url\.pathname\.startsWith\("\/api\/"\).*\/pdf/);
 });
 
 test("Windows favicon is a valid PNG-backed ICO resource", async () => {

@@ -6,7 +6,7 @@ import { connectDB } from "@/lib/db";
 import { formatBinCode, parseBinCode } from "@/lib/binCode";
 import { isDuplicateKeyError, normalizePlantCode, stackCardDuplicateFields, STACK_CARD_DUPLICATE_MESSAGE } from "@/lib/duplicateValidation";
 import { BinRange, CategoryMaster, Material, Plant, StackCard, Transaction } from "@/lib/models";
-import { calculateRunningBalance, calculateRunningWeight, negativeBalanceDate, negativeWeightDate } from "@/lib/stockCalc";
+import { getLatestCardBalance, negativeBalanceDate, negativeWeightDate } from "@/lib/stockCalc";
 import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter } from "@/lib/materialPlants";
@@ -45,12 +45,8 @@ async function getHandler(request: Request, context: Context) {
       Transaction.find(associatedTransactionFilter(stackCard, stackCard._id)).sort({ dateTime: 1, _id: 1 }).lean()
     ]);
     if (!plant || !material) throw new Error("Plant or material not found.");
-    const quantityRows = calculateRunningBalance(transactions);
-    const weightRows = calculateRunningWeight(transactions, material.qtyType, material.packWeight);
-    const calculated = quantityRows.map((transaction, index) => ({
-      ...transaction, balanceWeight: weightRows[index].balanceWeight
-    }));
-    return NextResponse.json({ stackCard, plant, material, rows: calculated, balance: calculated.at(-1)?.balance || 0 });
+    const calculated = getLatestCardBalance(transactions, material.qtyType, material.packWeight);
+    return NextResponse.json({ stackCard, plant, material, rows: calculated.rows, balance: calculated.balance });
   } catch (error) { return apiError(error); }
 }
 

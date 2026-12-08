@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { renderToBuffer } from "@react-pdf/renderer";
 import StackCardDocument, { registerStackCardFont } from "../src/components/report/StackCardDocument";
-import { calculateRunningBalance, calculateRunningWeight, categoryTotals, checkOutwardTimeline, negativeBalanceDate } from "../src/lib/stockCalc";
+import { calculateRunningBalance, calculateRunningWeight, categoryTotals, checkOutwardTimeline, checkOutwardWeightTimeline, getLatestCardBalance, getStackCardWeight, negativeBalanceDate } from "../src/lib/stockCalc";
 import { allocateTransferWeight, calculateBinTransfer, validateBinTransferAllocations } from "../src/lib/binTransfer";
 import { convertQuantity, weightMT } from "../src/lib/weightCalc";
 import { parsePackWeightKg } from "../src/lib/packWeight";
@@ -14,7 +14,7 @@ import { hasAnyCategoryMasterPermission, hasCategoryMasterPermission, hasPageAcc
 import { buildPlantCategoryBalances } from "../src/lib/dashboardCategories";
 import { aggregateDashboardProductRows } from "../src/lib/dashboardStockRows";
 import { createExcelWorkbook } from "../src/lib/excel";
-import { buildStackCardCategoryBalances, categoryNameVariants, categoryNamesMatch, findCategoryMasterMatch } from "../src/lib/stackCardCategoryStock";
+import { buildStackCardCategoryBalances, buildStackCardLedgerBalances, categoryNameVariants, categoryNamesMatch, findCategoryMasterMatch } from "../src/lib/stackCardCategoryStock";
 import { uniquePlantCategoryOptions } from "../src/lib/plantCategoryOptions";
 import { groupTransitTypeRecords, transitTypeGroupMatchesSearch } from "../src/lib/transitTypeGroups";
 import { partitionTransitTypeBatch } from "../src/lib/transitTypeBatch";
@@ -105,8 +105,8 @@ test("Stack Card pagination fills pages of 20 rows and serializes page numbers",
   assert.deepEqual(parseStackCardPageRange("1-2, 4", 4), [1, 2, 4]);
   assert.throws(() => parseStackCardPageRange("1-5", 4), /between 1 and 4/);
   assert.throws(() => parseStackCardPageRange("", 4), /Enter a page number or range/);
-  assert.equal(stackCardFileName("B02", "95103120111", "Damage Stock"), "B02-95103120111-Damage Stock.pdf");
-  assert.equal(stackCardFileName("B/02", "95103:120111", "Damage/Stock"), "B02-95103120111-DamageStock.pdf");
+  assert.equal(stackCardFileName("P01", "B02"), "StackCard_P01_B02.pdf");
+  assert.equal(stackCardFileName("P/01", "B/02"), "StackCard_P01_B02.pdf");
 });
 
 test("Stack Card columns include Document No. in the requested position", () => {
@@ -163,15 +163,15 @@ test("Stack Card PDF renders two rows, a full page and 61 rows as 1, 1 and 4 A4 
 
 test("Stack Card HTML and PDF share row values, weights, dates and deleted entries", () => {
   const rows: Tx[] = [
-    { _id: "open", type: "OPENING", qty: 100, balance: 100, dateTime: "2026-04-01T10:00:00Z", transitType: "", createdBy: { fullName: "Supervisor" } } as Tx,
-    { _id: "in", type: "INWARD", qty: 25, balance: 125, dateTime: "2026-04-02T10:00:00Z", transitType: "STO", documentNo: "IN-25", createdBy: { fullName: "Supervisor" } } as Tx,
-    { _id: "deleted", type: "OUTWARD", qty: 10, balance: 115, dateTime: "2026-04-03T10:00:00Z", transitType: "Customer", documentNo: "OUT-10", createdBy: { fullName: "Supervisor" }, isDeleted: true } as Tx
+    { _id: "open", type: "OPENING", qty: 100, balance: 100, balanceWeight: 0.1, dateTime: "2026-04-01T10:00:00Z", transitType: "", createdBy: { fullName: "Supervisor" } } as Tx,
+    { _id: "in", type: "INWARD", qty: 25, balance: 125, balanceWeight: 0.125, dateTime: "2026-04-02T10:00:00Z", transitType: "STO", documentNo: "IN-25", createdBy: { fullName: "Supervisor" } } as Tx,
+    { _id: "deleted", type: "OUTWARD", qty: 10, balance: 115, balanceWeight: 0.125, dateTime: "2026-04-03T10:00:00Z", transitType: "Customer", documentNo: "OUT-10", createdBy: { fullName: "Supervisor" }, isDeleted: true } as Tx
   ];
-  const displayRows = buildStackCardDisplayRows(rows, "Box", 1);
+  const displayRows = buildStackCardDisplayRows(rows);
   assert.deepEqual(displayRows.map(row => [row.opening, row.inward, row.outward, row.balance, row.weightMT]), [
-    ["100", "", "", "100", "0.1"],
+    ["100", "", "", "100", "0.100"],
     ["100", "25", "", "125", "0.125"],
-    ["125", "", "10", "115", "0.115"]
+    ["125", "", "10", "115", "0.125"]
   ]);
   assert.equal(displayRows[0].date, "01-Apr-2026");
   assert.equal(displayRows[1].transitType, "STO");
@@ -195,16 +195,98 @@ test("Stack Card ledger rows show BIN transfer endpoints, shortage and physical 
       createdBy: { fullName: "Supervisor" }
     } as Tx
   ];
-  const displayRows = buildStackCardDisplayRows(rows, "Bag", 50);
+  const displayRows = buildStackCardDisplayRows(rows);
   assert.equal(displayRows[0].transitType, "BIN to BIN Move");
   assert.equal(displayRows[0].documentNo, "TO BIN - B02 (5)\nTO BIN - B03 (2)\nPENDING 1");
   assert.equal(displayRows[0].outward, "5");
   assert.equal(displayRows[0].balance, "14");
-  assert.equal(displayRows[0].weightMT, "0.83");
+  assert.equal(displayRows[0].weightMT, "0.830");
   assert.equal(displayRows[0].tx.truckNo, "LOSS - 80 KG");
   assert.equal(displayRows[1].transitType, "BIN to BIN Move");
   assert.equal(displayRows[1].documentNo, "FROM BIN - B01 (6)");
-  assert.equal(displayRows[1].weightMT, "0.17");
+  assert.equal(displayRows[1].weightMT, "0.170");
+});
+
+test("latest Stack Card balance uses actual ledger weight, excludes deleted entries and honors the as-of date", () => {
+  const damageStock = getLatestCardBalance([
+    { _id: "open", type: "OPENING", qty: 400, dateTime: "2026-04-01T10:00:00Z" },
+    { _id: "loss", type: "OUTWARD", qty: 20, weightKg: 1020, dateTime: "2026-04-02T10:00:00Z" },
+    { _id: "deleted", type: "INWARD", qty: 100, weightKg: 5000, dateTime: "2026-04-03T10:00:00Z", isDeleted: true }
+  ], "Bag", 50, "2026-04-03T23:59:59Z");
+  const ordinaryStock = getLatestCardBalance([
+    { _id: "open", type: "OPENING", qty: 400, dateTime: "2026-04-01T10:00:00Z" },
+    { _id: "out", type: "OUTWARD", qty: 20, dateTime: "2026-04-02T10:00:00Z" }
+  ], "Bag", 50, "2026-04-02T23:59:59Z");
+  const beforeMovement = getLatestCardBalance([
+    { _id: "open", type: "OPENING", qty: 400, dateTime: "2026-04-01T10:00:00Z" },
+    { _id: "loss", type: "OUTWARD", qty: 20, weightKg: 1020, dateTime: "2026-04-02T10:00:00Z" }
+  ], "Bag", 50, "2026-04-01T23:59:59Z");
+
+  assert.deepEqual([damageStock.balance, damageStock.weightMT], [380, 18.98]);
+  assert.deepEqual([ordinaryStock.balance, ordinaryStock.weightMT], [380, 19]);
+  assert.deepEqual([beforeMovement.balance, beforeMovement.weightMT], [400, 20]);
+  assert.equal(getStackCardWeight({ rows: damageStock.rows }, "2026-04-03T23:59:59Z"), 18.98);
+});
+
+test("dashboard sums actual card weights after deducting BIN transfer shortage from the source", () => {
+  const cards = [
+    { _id: "a04-good", plantCode: "ID23", binNo: "A04", materialId: "soda-ash", category: "Good Stock" },
+    { _id: "a05-damage", plantCode: "ID23", binNo: "A05", materialId: "soda-ash", category: "Damage Stock" },
+    { _id: "a05-good", plantCode: "ID23", binNo: "A05", materialId: "soda-ash", category: "Good Stock" },
+    { _id: "a06-damage", plantCode: "ID23", binNo: "A06", materialId: "soda-ash", category: "Damage Stock" }
+  ];
+  const [a04Good, a05Damage, a05Good, a06Damage] = buildStackCardLedgerBalances(
+    cards,
+    [
+      { _id: "a04-open", stackCardId: "a04-good", plantCode: "ID23", binNo: "A04", materialId: "soda-ash", category: "Good Stock", type: "OPENING", qty: 719, weightKg: 35950, dateTime: "2026-04-01T10:00:00Z" },
+      { _id: "a05-damage-open", stackCardId: "a05-damage", plantCode: "ID23", binNo: "A05", materialId: "soda-ash", category: "Damage Stock", type: "OPENING", qty: 10, weightKg: 500, dateTime: "2026-04-01T10:00:00Z" },
+      { _id: "a05-damage-transfer", stackCardId: "a05-damage", plantCode: "ID23", binNo: "A05", materialId: "soda-ash", category: "Damage Stock", type: "OUTWARD", qty: 1, balanceQtyDelta: 1, weightKg: 30, shortageKg: 20, dateTime: "2026-04-02T10:00:00Z" },
+      { _id: "a05-damage-in-1", stackCardId: "a05-damage", plantCode: "ID23", binNo: "A05", materialId: "soda-ash", category: "Damage Stock", type: "INWARD", qty: 6, weightKg: 300, dateTime: "2026-04-03T10:00:00Z" },
+      { _id: "a05-damage-in-2", stackCardId: "a05-damage", plantCode: "ID23", binNo: "A05", materialId: "soda-ash", category: "Damage Stock", type: "INWARD", qty: 4, weightKg: 200, dateTime: "2026-04-04T10:00:00Z" },
+      { _id: "a05-damage-in-3", stackCardId: "a05-damage", plantCode: "ID23", binNo: "A05", materialId: "soda-ash", category: "Damage Stock", type: "INWARD", qty: 3, weightKg: 150, dateTime: "2026-04-05T10:00:00Z" },
+      { _id: "a05-good-open", stackCardId: "a05-good", plantCode: "ID23", binNo: "A05", materialId: "soda-ash", category: "Good Stock", type: "OPENING", qty: 1126, weightKg: 56300, dateTime: "2026-04-01T10:00:00Z" },
+      { _id: "a06-open", stackCardId: "a06-damage", plantCode: "ID23", binNo: "A06", materialId: "soda-ash", category: "Damage Stock", type: "OPENING", qty: 379, weightKg: 18950, dateTime: "2026-04-01T10:00:00Z" },
+      { _id: "a06-in", stackCardId: "a06-damage", plantCode: "ID23", binNo: "A06", materialId: "soda-ash", category: "Damage Stock", type: "INWARD", qty: 1, weightKg: 30, dateTime: "2026-04-02T10:00:00Z" }
+    ],
+    [],
+    new Map([["soda-ash", { qtyType: "Bag", packWeight: 50 }]]),
+    "2026-04-06T00:00:00Z"
+  );
+  const dashboardWeight = a04Good.weightMT + a05Damage.weightMT + a05Good.weightMT + a06Damage.weightMT;
+
+  assert.deepEqual(
+    [a04Good.weightMT, a05Damage.weightMT, a05Good.weightMT, a06Damage.weightMT, dashboardWeight],
+    [35.95, 1.1, 56.3, 18.98, 112.33]
+  );
+  assert.deepEqual([a05Damage.balance, a06Damage.balance], [22, 380]);
+  assert.equal(719 + a05Damage.balance + 1126 + a06Damage.balance, 2247);
+  assert.notEqual(dashboardWeight, 2247 * 50 / 1000);
+});
+
+test("Stack Card category balances preserve each card's actual ledger weight", () => {
+  const [stock] = buildStackCardLedgerBalances(
+    [{
+      _id: "card-23", plantCode: "ID23", binNo: "A06", binPrefix: "A", binSequence: 6,
+      materialId: "material-1", category: "Damage Stock"
+    }],
+    [
+      {
+        _id: "open", stackCardId: "card-23", plantCode: "ID23", binNo: "A06", materialId: "material-1",
+        category: "Damage Stock", type: "OPENING", qty: 400, dateTime: "2026-04-01T10:00:00Z"
+      },
+      {
+        _id: "loss", stackCardId: "card-23", plantCode: "ID23", binNo: "A06", materialId: "material-1",
+        category: "Damage Stock", type: "OUTWARD", qty: 20, weightKg: 1020, dateTime: "2026-04-02T10:00:00Z"
+      }
+    ],
+    [],
+    new Map([["material-1", { qtyType: "Bag", packWeight: 50 }]]),
+    "2026-04-02T23:59:59Z"
+  );
+
+  assert.deepEqual([stock.balance, stock.weightMT, stock.categoryName, stock.hasTransactions], [
+    380, 18.98, "Damage Stock", true
+  ]);
 });
 
 test("inward and outward movement validation accepts configured transit names and positive quantities", () => {
@@ -367,11 +449,19 @@ test("BIN transfer shortage preserves the clarified bag and physical-weight bala
   assert.equal(belowPackThreshold.balanceQtyDelta, 5);
   assert.equal(exactPackThreshold.balanceQtyDelta, 6);
   assert.throws(() => calculateBinTransfer(5, 251, "Bag", 50), /cannot exceed the gross weight/);
+  const transfer = {
+    _id: "move", type: "OUTWARD" as const, qty: 5, balanceQtyDelta: second.balanceQtyDelta,
+    weightKg: second.netWeightKg, shortageKg: 80, dateTime: "2026-04-02T10:00:00Z"
+  };
+  assert.throws(
+    () => checkOutwardWeightTimeline(249, [transfer], "move", "Bag", 50),
+    /Outward weight exceeds available stock/
+  );
   const rows = calculateRunningWeight([
     { _id: "open", type: "OPENING", qty: 20, dateTime: "2026-04-01T10:00:00Z" },
-    { _id: "move", type: "OUTWARD", qty: 5, balanceQtyDelta: second.balanceQtyDelta, weightKg: second.netWeightKg, dateTime: "2026-04-02T10:00:00Z" }
+    transfer
   ], "Bag", 50);
-  assert.equal(rows.at(-1)?.balanceWeight, 0.83);
+  assert.equal(rows.at(-1)?.balanceWeight, 0.75);
   assert.equal(calculateRunningBalance([
     { _id: "open", type: "OPENING", qty: 20, dateTime: "2026-04-01T10:00:00Z" },
     { _id: "move", type: "OUTWARD", qty: 5, balanceQtyDelta: second.balanceQtyDelta, dateTime: "2026-04-02T10:00:00Z" }
@@ -518,14 +608,15 @@ test("dashboard categories show non-zero linked balances without inventing uncat
     ["Good Stock", "Damage Stock", "Uncategorised"],
     new Map([["good stock", 100], ["damage stock", 0], ["uncategorised", 0]]),
     new Map([["good", new Set(["Bag"])], ["damage", new Set(["Bag"])]]),
-    new Set(["Bag"])
+    new Set(["Bag"]),
+    new Map([["good stock", 18.98]])
   );
   assert.deepEqual(rows, [
-    { categoryName: "Good Stock", quantity: 100, unit: "Bag" }
+    { categoryName: "Good Stock", quantity: 100, weightMT: 18.98, unit: "Bag" }
   ]);
   assert.equal(rows.reduce((sum, row) => sum + row.quantity, 0), 100);
   assert.deepEqual(buildPlantCategoryBalances(["Uncategorised"], new Map([["uncategorised", 12]]), new Map(), new Set(["Bag"])), [
-    { categoryName: "Uncategorised", quantity: 12, unit: "Bag" }
+    { categoryName: "Uncategorised", quantity: 12, weightMT: 0, unit: "Bag" }
   ]);
 });
 

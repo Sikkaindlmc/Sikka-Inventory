@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { formatStackCardPageSerial, parseStackCardPageRange, splitStackCardRows, stackCardPageCount, STACK_CARD_ROWS_PER_PAGE } from "@/lib/stackCardLayout";
 import { buildStackCardDisplayRows, STACK_CARD_COLUMNS } from "@/lib/stackCardDisplayRows";
 import { stackCardFileName } from "@/lib/stackCardFileName";
-import { downloadFileFromUrl, shareUrlForNativePrint, usesWebShareForFiles } from "@/lib/nativeDownloads";
+import { downloadFileFromUrl, usesWebShareForFiles } from "@/lib/nativeDownloads";
 import { StackCardData } from "@/types";
 import { useI18n } from "@/i18n";
 
@@ -29,15 +29,16 @@ export default function StackCardHtmlPreview({ data, downloadUrl, onClose }: Pro
   const [rangeError, setRangeError] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [printPageSelection, setPrintPageSelection] = useState<number[] | null>(null);
+  const [pdfFallbackUrl, setPdfFallbackUrl] = useState("");
   const previewScrollRef = useRef<HTMLDivElement>(null);
   const originalTitleRef = useRef<string | null>(null);
 
   const pages = data.flatMap(card => {
-    const rows = buildStackCardDisplayRows(card.rows, card.material.qtyType, card.material.packWeight);
+    const rows = buildStackCardDisplayRows(card.rows);
     return splitStackCardRows(rows, STACK_CARD_ROWS_PER_PAGE).map(pageRows => ({ card, pageRows }));
   });
   const totalPages = stackCardPageCount(data.map(card =>
-    buildStackCardDisplayRows(card.rows, card.material.qtyType, card.material.packWeight).length
+    buildStackCardDisplayRows(card.rows).length
   ));
   const lastPrintPage = printPageSelection?.[printPageSelection.length - 1] ?? totalPages;
 
@@ -59,7 +60,7 @@ export default function StackCardHtmlPreview({ data, downloadUrl, onClose }: Pro
   function getFileName() {
     const card = data[0];
     return card
-      ? stackCardFileName(card.stackCard.binNo, card.material.materialCode, card.stackCard.category)
+      ? stackCardFileName(card.stackCard.plantCode, card.stackCard.binNo)
       : "StackCard.pdf";
   }
 
@@ -95,7 +96,13 @@ export default function StackCardHtmlPreview({ data, downloadUrl, onClose }: Pro
     if (downloading) return false;
     setDownloading(true);
     try {
-      await downloadFileFromUrl(urlForPages(selected), getFileName(), "application/pdf");
+      const saved = await downloadFileFromUrl(urlForPages(selected), getFileName(), "application/pdf");
+      if (saved.fallbackUrl) {
+        const viewerUrl = new URL(saved.fallbackUrl, window.location.href);
+        viewerUrl.searchParams.set("inline", "1");
+        setPdfFallbackUrl(`${viewerUrl.pathname}${viewerUrl.search}`);
+        toast.message("PDF opened. Use Back to return to the Stack Card.");
+      }
       return true;
     } catch (error) {
       console.error("[stack-card-pdf] Download failed:", error);
@@ -110,24 +117,11 @@ export default function StackCardHtmlPreview({ data, downloadUrl, onClose }: Pro
   async function printOrDownload(selected: number[]) {
     const fileName = getFileName();
     if (Capacitor.isNativePlatform()) {
-      if (downloading) return;
-      setDownloading(true);
-      try {
-        await shareUrlForNativePrint(urlForPages(selected), fileName, "application/pdf", fileName);
-        toast.message("PDF saved. Direct printing isn't available in the app; choose a PDF viewer or print service to print the Stack Card.");
-      } catch (error) {
-        console.error("[stack-card-pdf] Native print PDF failed:", error);
-        const reason = error instanceof Error ? error.message : "Unknown error.";
-        toast.error(`PDF download failed: ${reason}`);
-      } finally {
-        setDownloading(false);
-      }
+      void downloadPdf(selected);
       return;
     }
     if (usesWebShareForFiles()) {
-      void downloadPdf(selected).then(saved => {
-        if (saved) toast.message("Choose Print or Save to Files in the share sheet.");
-      });
+      void downloadPdf(selected);
       return;
     }
     setPrintPageSelection(selected);
@@ -155,6 +149,16 @@ export default function StackCardHtmlPreview({ data, downloadUrl, onClose }: Pro
     } else if (action === "print") {
       void printOrDownload(selected);
     }
+  }
+
+  if (pdfFallbackUrl) {
+    return <div className="flex min-h-0 flex-1 flex-col bg-white">
+      <header className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-3">
+        <button type="button" onClick={() => setPdfFallbackUrl("")} className="min-h-11 rounded-lg border border-line px-4 text-xs font-semibold">Back</button>
+        <h2 className="truncate text-sm font-bold">{getFileName()}</h2>
+      </header>
+      <iframe title="Stack Card PDF" src={pdfFallbackUrl} className="min-h-0 flex-1 border-0"/>
+    </div>;
   }
 
   return <div className="stack-card-preview">
