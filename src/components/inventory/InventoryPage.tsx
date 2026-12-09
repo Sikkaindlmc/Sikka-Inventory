@@ -13,6 +13,7 @@ import AddStackCardModal from "@/components/inventory/AddStackCardModal";
 import EntryUpdateDialog from "@/components/inventory/EntryUpdateDialog";
 import StackCardList from "@/components/inventory/StackCardList";
 import StackCardPreviewModal from "@/components/report/StackCardPreviewModal";
+import StackCardPreviewErrorBoundary from "@/components/report/StackCardPreviewErrorBoundary";
 import StackCardEditModal from "@/components/inventory/StackCardEditModal";
 import StackCardDeleteDialog from "@/components/inventory/StackCardDeleteDialog";
 import StackCardDetailsModal from "@/components/inventory/StackCardDetailsModal";
@@ -54,6 +55,6 @@ export default function InventoryPage() {
     {editCard && user?.role === "admin" && <StackCardEditModal card={editCard} onClose={() => setEditCard(null)} onSaved={() => { setEditCard(null); setRefreshKey(value => value + 1); }}/>}
     {deleteCard && user?.role === "admin" && <StackCardDeleteDialog card={deleteCard} onClose={() => setDeleteCard(null)} onDeleted={() => { setDeleteCard(null); setRefreshKey(value => value + 1); }}/>}
     {detailsCardId && <StackCardDetailsModal stackCardId={detailsCardId} onClose={() => setDetailsCardId("")}/>}
-    {previewCardId && <StackCardPreviewModal stackCardId={previewCardId} onClose={() => setPreviewCardId("")}/>}
+    {previewCardId && <StackCardPreviewErrorBoundary onClose={() => setPreviewCardId("")}><StackCardPreviewModal stackCardId={previewCardId} onClose={() => setPreviewCardId("")}/></StackCardPreviewErrorBoundary>}
   </>;
 }

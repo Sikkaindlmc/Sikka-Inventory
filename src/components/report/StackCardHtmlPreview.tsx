@@ -110,6 +110,9 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
     try {
       const saved = await downloadFileFromUrl(urlForPages(selected), getFileName(), "application/pdf");
       if (saved.fallbackUrl) {
+        if (Capacitor.isNativePlatform()) {
+          throw new Error("PDF files cannot be previewed inside the Android app.");
+        }
         const viewerUrl = new URL(saved.fallbackUrl, window.location.href);
         viewerUrl.searchParams.set("inline", "1");
         setPdfFallbackUrl(`${viewerUrl.pathname}${viewerUrl.search}`);

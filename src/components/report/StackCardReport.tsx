@@ -13,6 +13,7 @@ import PlantSelect from "@/components/common/PlantSelect";
 import PageTitle from "@/components/common/PageTitle";
 import EmptyState from "@/components/common/EmptyState";
 import StackCardPreviewModal from "@/components/report/StackCardPreviewModal";
+import StackCardPreviewErrorBoundary from "@/components/report/StackCardPreviewErrorBoundary";
 import { useI18n } from "@/i18n";
 
 const StackCardDownloadButton = dynamic(() => import("@/components/report/StackCardDownloadButton"), { ssr: false });
@@ -76,6 +77,6 @@ export default function StackCardReport() {
       </div>
     </form></Panel>
     {!filtersComplete && <Panel><EmptyState title="Choose Stack Card filters" note="Choose a plant, BIN and material to find the Stack Card."/></Panel>}
-    {previewOpen && plantCode && binNo && materialId && <StackCardPreviewModal plantCode={plantCode} binNo={binNo} materialId={materialId} purpose="reports" onClose={() => setPreviewOpen(false)}/>}
+    {previewOpen && plantCode && binNo && materialId && <StackCardPreviewErrorBoundary onClose={() => setPreviewOpen(false)}><StackCardPreviewModal plantCode={plantCode} binNo={binNo} materialId={materialId} purpose="reports" onClose={() => setPreviewOpen(false)}/></StackCardPreviewErrorBoundary>}
   </>;
 }

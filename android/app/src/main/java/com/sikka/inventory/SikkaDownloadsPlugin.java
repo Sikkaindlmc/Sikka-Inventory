@@ -296,9 +296,20 @@ public class SikkaDownloadsPlugin extends Plugin {
     @PluginMethod
     public void openAppSettings(PluginCall call) {
         try {
-            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-            intent.setData(Uri.fromParts("package", getContext().getPackageName(), null));
-            getActivity().startActivity(intent);
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                intent.setData(Uri.fromParts("package", getContext().getPackageName(), null));
+                try {
+                    getActivity().startActivity(intent);
+                } catch (Exception error) {
+                    getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                }
+            } else {
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.fromParts("package", getContext().getPackageName(), null));
+                getActivity().startActivity(intent);
+            }
             call.resolve();
         } catch (Exception error) {
             Log.e(TAG, "Could not open app settings.", error);
