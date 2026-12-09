@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { ChevronLeft, ChevronRight, Cpu, Eye, Pencil, Trash2 } from "lucide-react";
 import { fetcher, fmt, dateTime } from "@/lib/client";
+import { isAndroidWebView, recordNativeStackCardTap } from "@/lib/nativeDownloads";
 import { Material, Plant, StackCard, User } from "@/types";
 import Panel from "@/components/common/Panel";
 import Loader from "@/components/common/Loader";
@@ -21,7 +22,7 @@ export default function StackCardList({ user, plants, plantCode, refreshKey, onP
 }) {
   const { t } = useI18n();
   const [page, setPage] = useState(1);
-  const isNative = Capacitor.isNativePlatform();
+  const isNative = Capacitor.isNativePlatform() || isAndroidWebView();
   const paginatedQuery = new URLSearchParams({
     ...(plantCode ? { plantCode } : {}),
     page: String(page),
@@ -36,6 +37,15 @@ export default function StackCardList({ user, plants, plantCode, refreshKey, onP
   useEffect(() => {
     if (isNative && data?.pages && page > data.pages) setPage(data.pages);
   }, [data, isNative, page]);
+  function previewCard(card: StackCard, material: Material | null) {
+    recordNativeStackCardTap({
+      _id: card._id,
+      plantCode: card.plantCode,
+      binNo: card.binNo,
+      materialCode: material?.materialCode || ""
+    });
+    onPreview(card._id);
+  }
   return <Panel className="mb-3">
     <div className="flex items-center justify-between border-b border-line px-4 py-3 sm:px-5">
       <div><h2 className="text-sm font-semibold">{t("Stack Cards")}</h2><p className="mt-1 text-xs text-slate-500">{data?.total ?? data?.items.length ?? 0} {t("records")} · {t("select a balance to view full history")}</p></div>
@@ -56,7 +66,7 @@ export default function StackCardList({ user, plants, plantCode, refreshKey, onP
               lastEdit?.editedBy?.name || lastEdit?.editedBy?.fullName || lastEdit?.editedBy?.username;
             const lastEditedAt = card.editedAt || lastEdit?.editedAt;
             return <article key={card._id} className={`group/card relative h-[184px] min-w-0 overflow-hidden rounded-[18px] text-white shadow-[0_12px_28px_rgba(16,54,39,0.2)] transition duration-200 hover:-translate-y-1 hover:rotate-[-0.4deg] hover:shadow-[0_18px_36px_rgba(16,54,39,0.25)] ${tone}`}>
-              <button type="button" onClick={() => onPreview(card._id)} aria-label={t("Open printable Stack Card for {plant} BIN {bin}, {material}", { plant: card.plantCode, bin: card.binNo, material: material?.materialName || t("Material") })} className="absolute inset-0 z-0 rounded-[18px] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-forest focus-visible:ring-offset-2"/>
+              <button type="button" onClick={() => previewCard(card, material)} aria-label={t("Open printable Stack Card for {plant} BIN {bin}, {material}", { plant: card.plantCode, bin: card.binNo, material: material?.materialName || t("Material") })} className="absolute inset-0 z-0 rounded-[18px] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-forest focus-visible:ring-offset-2"/>
               <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[1] overflow-hidden rounded-[18px]">
                 <span className="absolute -right-12 -top-16 h-48 w-48 rounded-full border-[26px] border-white/10"/>
                 <span className="absolute -bottom-24 left-1/3 h-44 w-44 rounded-full border-[22px] border-white/10"/>
@@ -73,7 +83,7 @@ export default function StackCardList({ user, plants, plantCode, refreshKey, onP
                       <ActionButton label={t("Edit {bin} Stack Card", { bin: card.binNo })} onClick={() => onEdit(card)}><Pencil size={13}/></ActionButton>
                       <ActionButton label={t("Delete {bin} Stack Card", { bin: card.binNo })} onClick={() => onDelete(card)}><Trash2 size={13}/></ActionButton>
                     </>}
-                    <ActionButton label={t("Open PDF preview for {bin}", { bin: card.binNo })} onClick={() => onPreview(card._id)}><Eye size={13}/></ActionButton>
+                    <ActionButton label={t("Open PDF preview for {bin}", { bin: card.binNo })} onClick={() => previewCard(card, material)}><Eye size={13}/></ActionButton>
                   </div>
                 </div>
                 <div className="mt-2 flex min-w-0 items-center justify-between gap-2">

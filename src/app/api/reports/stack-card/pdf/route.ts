@@ -1,4 +1,5 @@
 import React from "react";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { GET as getStackCardReport } from "@/app/api/reports/stack-card/route";
@@ -50,7 +51,9 @@ export async function GET(request: Request) {
       buildStackCardDisplayRows(card.rows).length
     ));
     const selectedPages = pagesValue === null ? undefined : parseStackCardPageRange(pagesValue, totalPages);
-    registerStackCardFont(path.resolve(process.cwd(), "public", "fonts", "Kalam-Regular.ttf"));
+    const fontPath = path.resolve(process.cwd(), "public", "fonts", "Kalam-Regular.ttf");
+    if (!existsSync(fontPath)) throw new Error("The Stack Card handwriting font is missing from the deployment.");
+    registerStackCardFont(fontPath);
     const document = React.createElement(StackCardDocument, { data: result, selectedPages }) as React.ReactElement;
     const buffer = await renderToBuffer(document);
     const firstCard = result[0];

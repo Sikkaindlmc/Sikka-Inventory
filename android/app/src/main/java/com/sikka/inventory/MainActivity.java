@@ -20,12 +20,12 @@ import android.view.ViewParent;
 import android.webkit.DownloadListener;
 import android.webkit.URLUtil;
 import android.webkit.WebView;
+import android.webkit.WebResourceRequest;
 import android.widget.Toast;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import org.json.JSONException;
 import org.json.JSONObject;
 import androidx.activity.EdgeToEdge;
 import androidx.appcompat.app.AlertDialog;
@@ -58,28 +58,56 @@ public class MainActivity extends BridgeActivity {
         WebView webView = getBridge().getWebView();
         webView.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
         webView.getSettings().setSupportMultipleWindows(false);
+        String appUserAgent = webView.getSettings().getUserAgentString();
+        if (!appUserAgent.contains("SikkaInventoryAndroidWebView")) {
+            webView.getSettings().setUserAgentString(appUserAgent + " SikkaInventoryAndroidWebView");
+        }
+        NativeCrashReportStore.recordBreadcrumb(this, "activity-created", "coldStart=" + coldStart);
         installCrashAwareWebViewClient();
         webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
             @Override
             public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
                 Log.w(TAG, "Blocked a request to open a second WebView window.");
+                NativeCrashReportStore.recordBreadcrumb(
+                    MainActivity.this,
+                    "create-window-blocked",
+                    "isDialog=" + isDialog + ", isUserGesture=" + isUserGesture
+                );
                 return false;
             }
         });
-        webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
-            String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
-            JSONObject detail = new JSONObject();
+        webView.setDownloadListener((url, downloadUserAgent, contentDisposition, mimeType, contentLength) -> {
             try {
+                Uri downloadUri = Uri.parse(url);
+                String scheme = downloadUri.getScheme();
+                if (!"https".equalsIgnoreCase(scheme)
+                    && !"blob".equalsIgnoreCase(scheme)
+                    && !"data".equalsIgnoreCase(scheme)) {
+                    throw new IllegalArgumentException("Unsupported download URL scheme.");
+                }
+                if ("data".equalsIgnoreCase(scheme) && url.length() > 8 * 1024 * 1024) {
+                    throw new IllegalArgumentException("This data URL is too large to safely pass to Android Downloads.");
+                }
+                String normalizedMimeType = mimeType == null ? "application/octet-stream" : mimeType;
+                NativeCrashReportStore.recordBreadcrumb(
+                    MainActivity.this,
+                    "download-start",
+                    "url=" + url + ", mimeType=" + normalizedMimeType
+                );
+                String fileName = URLUtil.guessFileName(url, contentDisposition, normalizedMimeType);
+                JSONObject detail = new JSONObject();
                 detail.put("url", url);
                 detail.put("fileName", fileName);
-                detail.put("mimeType", mimeType == null ? "application/octet-stream" : mimeType);
+                detail.put("mimeType", normalizedMimeType);
                 detail.put("contentLength", contentLength);
-                webView.post(() -> webView.evaluateJavascript(
+                boolean posted = webView.post(() -> webView.evaluateJavascript(
                     "window.dispatchEvent(new CustomEvent('sikka-native-download',{detail:" + detail + "}))",
                     null
                 ));
-            } catch (JSONException error) {
-                Log.e(TAG, "Could not dispatch the WebView download event.", error);
+                if (!posted) throw new IllegalStateException("The WebView could not queue the download event.");
+            } catch (Exception error) {
+                Log.e(TAG, "Could not hand the WebView download to the native download bridge.", error);
+                showDownloadErrorToast();
             }
         });
         restorePageAfterRendererRecovery(webView);
@@ -97,6 +125,7 @@ public class MainActivity extends BridgeActivity {
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
+                NativeCrashReportStore.recordBreadcrumb(MainActivity.this, "url-loaded", url);
                 if (isAppPageUrl(url)) {
                     getSharedPreferences(RENDERER_PREFS, MODE_PRIVATE).edit()
                         .putString(LAST_APP_PAGE_URL, url)
@@ -105,8 +134,25 @@ public class MainActivity extends BridgeActivity {
             }
 
             @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return handleNavigation(request.getUrl().toString());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return handleNavigation(url);
+            }
+
+            @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 super.onRenderProcessGone(view, detail);
+                NativeCrashReportStore.recordBreadcrumb(
+                    MainActivity.this,
+                    "renderer-gone",
+                    "didCrash=" + (detail != null && detail.didCrash())
+                        + ", rendererPriorityAtExit=" + (detail == null ? -1 : detail.rendererPriorityAtExit())
+                        + ", url=" + view.getUrl()
+                );
                 if (rendererRecoveryInProgress) return true;
                 rendererRecoveryInProgress = true;
 
@@ -139,6 +185,48 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    private boolean handleNavigation(String value) {
+        NativeCrashReportStore.recordBreadcrumb(this, "navigation-request", value);
+        Uri uri = null;
+        try {
+            uri = Uri.parse(value);
+            String scheme = uri.getScheme();
+            if ("https".equalsIgnoreCase(scheme)
+                && isAllowedAppHost(uri.getHost())
+                && !isPdfUrl(uri)) {
+                return false;
+            }
+        } catch (RuntimeException error) {
+            Log.e(TAG, "Blocked an invalid WebView navigation URL.", error);
+        }
+
+        String message = uri != null && isPdfUrl(uri)
+            ? "Use Download PDF to save a Stack Card."
+            : "This link cannot be opened inside Sikka Inventory.";
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        return true;
+    }
+
+    private void showDownloadErrorToast() {
+        runOnUiThread(() -> Toast.makeText(
+            MainActivity.this,
+            "Download could not start. Sikka Inventory is still open.",
+            Toast.LENGTH_LONG
+        ).show());
+    }
+
+    private boolean isAllowedAppHost(String host) {
+        return "inventory.sikkaind.com".equalsIgnoreCase(host)
+            || "sikka-inventory-eight.vercel.app".equalsIgnoreCase(host);
+    }
+
+    private boolean isPdfUrl(Uri uri) {
+        String path = uri.getPath();
+        if (path == null) return false;
+        String normalized = path.toLowerCase(java.util.Locale.ROOT);
+        return normalized.endsWith(".pdf") || normalized.endsWith("/pdf");
+    }
+
     private void restorePageAfterRendererRecovery(WebView webView) {
         SharedPreferences preferences = getSharedPreferences(RENDERER_PREFS, MODE_PRIVATE);
         String recoveryUrl = preferences.getString(RECOVERY_URL, null);
@@ -161,8 +249,13 @@ public class MainActivity extends BridgeActivity {
     }
 
     private boolean showLastCrashReport() {
-        String report = NativeCrashReportStore.readReport(this);
-        if (report == null) return false;
+        String savedReport = NativeCrashReportStore.readReport(this);
+        if (savedReport == null) return false;
+        String report = savedReport
+            + "\n\n--- Device and WebView ---\n"
+            + NativeCrashReportStore.getDeviceAndWebViewDetails()
+            + "\n--- Recent breadcrumbs (last 50) ---\n"
+            + NativeCrashReportStore.getRecentBreadcrumbs(this);
 
         TextView content = new TextView(this);
         content.setText(report);
@@ -262,5 +355,17 @@ public class MainActivity extends BridgeActivity {
             Log.e(TAG, "Could not open all-files access settings.", error);
             Toast.makeText(this, "Unable to open storage access settings.", Toast.LENGTH_LONG).show();
         }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        NativeCrashReportStore.recordBreadcrumb(this, "onTrimMemory", "level=" + level);
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        NativeCrashReportStore.recordBreadcrumb(this, "onLowMemory", "Android reported low memory.");
     }
 }

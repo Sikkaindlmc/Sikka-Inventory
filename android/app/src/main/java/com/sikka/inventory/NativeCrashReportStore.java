@@ -5,26 +5,32 @@ import android.app.ApplicationExitInfo;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
-import android.os.Process;
+import android.webkit.WebView;
 import android.util.Log;
 import java.io.ByteArrayOutputStream;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 
 final class NativeCrashReportStore {
     private static final String TAG = "SikkaCrashReport";
     private static final String REPORT_FILE = "last-crash-report.txt";
+    private static final String BREADCRUMBS_FILE = "recent-breadcrumbs.txt";
+    private static final int MAX_BREADCRUMBS = 50;
     private static final String PREFS = "sikka_crash_reports";
     private static final String LAST_EXIT_TIMESTAMP = "last_exit_timestamp";
     private static final String LAST_REPORTED_EXIT_TIMESTAMP = "last_reported_exit_timestamp";
+    private static final Object FILE_LOCK = new Object();
     private static boolean handlerInstalled;
 
     private NativeCrashReportStore() {}
@@ -40,16 +46,12 @@ final class NativeCrashReportStore {
             String report = "Sikka Inventory uncaught exception\n"
                 + "Time: " + DateFormat.getDateTimeInstance().format(new Date()) + "\n"
                 + "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
-                + "Android API: " + Build.VERSION.SDK_INT + "\n"
+                + "Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n"
                 + "Thread: " + thread.getName() + "\n\n"
                 + stackTrace;
+            recordBreadcrumb(appContext, "uncaught-exception", error.toString());
             writeReport(appContext, report, false);
-            try {
-                if (previous != null) previous.uncaughtException(thread, error);
-            } finally {
-                Process.killProcess(Process.myPid());
-                System.exit(10);
-            }
+            if (previous != null) previous.uncaughtException(thread, error);
         });
     }
 
@@ -57,11 +59,82 @@ final class NativeCrashReportStore {
         String report = "Sikka Inventory WebView renderer failure\n"
             + "Time: " + DateFormat.getDateTimeInstance().format(new Date()) + "\n"
             + "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
-            + "Android API: " + Build.VERSION.SDK_INT + "\n"
+            + "Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n"
             + "Renderer crashed: " + crashed + "\n"
             + "Renderer priority at exit: " + priority + "\n"
             + "Page: " + (url == null ? "unknown" : url) + "\n";
         writeReport(context, report, true);
+    }
+
+    static void recordBreadcrumb(Context context, String event, String details) {
+        String line = DateFormat.getDateTimeInstance().format(new Date())
+            + " [" + safeDetail(event) + "] " + safeDetail(details);
+        synchronized (FILE_LOCK) {
+            File file = breadcrumbsFile(context);
+            List<String> lines = readBreadcrumbLines(file);
+            lines.add(line);
+            if (lines.size() > MAX_BREADCRUMBS) {
+                lines = new ArrayList<>(lines.subList(lines.size() - MAX_BREADCRUMBS, lines.size()));
+            }
+            try (FileOutputStream output = new FileOutputStream(file, false)) {
+                for (String item : lines) {
+                    output.write((item + "\n").getBytes(StandardCharsets.UTF_8));
+                }
+                output.flush();
+                output.getFD().sync();
+            } catch (IOException error) {
+                Log.e(TAG, "Could not write the breadcrumb log.", error);
+            }
+        }
+    }
+
+    static void recordStackCardTap(Context context, String details) {
+        Runtime runtime = Runtime.getRuntime();
+        ActivityManager.MemoryInfo memoryInfo = new ActivityManager.MemoryInfo();
+        ActivityManager activityManager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        String memory = "Runtime.maxMemory=" + runtime.maxMemory();
+        if (activityManager != null) {
+            try {
+                activityManager.getMemoryInfo(memoryInfo);
+                memory += ", availMem=" + memoryInfo.availMem + ", lowMemory=" + memoryInfo.lowMemory;
+            } catch (RuntimeException error) {
+                Log.e(TAG, "Could not capture memory information at Stack Card tap.", error);
+                memory += ", ActivityManager.MemoryInfo unavailable";
+            }
+        } else {
+            memory += ", ActivityManager.MemoryInfo unavailable";
+        }
+        recordBreadcrumb(context, "stack-card-tap", safeDetail(details) + "; " + memory);
+    }
+
+    static String getDeviceAndWebViewDetails() {
+        String webViewVersion = "unavailable";
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                android.content.pm.PackageInfo webViewPackage = WebView.getCurrentWebViewPackage();
+                if (webViewPackage != null) {
+                    String version = webViewPackage.versionName == null
+                        ? String.valueOf(webViewPackage.versionCode)
+                        : webViewPackage.versionName;
+                    webViewVersion = webViewPackage.packageName + " " + version;
+                }
+            }
+        } catch (RuntimeException error) {
+            Log.e(TAG, "Could not read the Android WebView version.", error);
+        }
+        return "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
+            + "Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n"
+            + "WebView: " + webViewVersion + "\n";
+    }
+
+    static String getRecentBreadcrumbs(Context context) {
+        synchronized (FILE_LOCK) {
+            List<String> lines = readBreadcrumbLines(breadcrumbsFile(context));
+            if (lines.isEmpty()) return "(no breadcrumbs recorded)";
+            StringBuilder result = new StringBuilder();
+            for (String line : lines) result.append(line).append('\n');
+            return result.toString();
+        }
     }
 
     static void capturePreviousProcessExit(Context context) {
@@ -84,6 +157,7 @@ final class NativeCrashReportStore {
             if (isUnexpectedExit(latest.getReason())
                 && timestamp > preferences.getLong(LAST_REPORTED_EXIT_TIMESTAMP, 0)) {
                 String exitDetails = formatExitInfo(latest);
+                recordBreadcrumb(context, "previous-process-exit", exitDetails);
                 File reportFile = reportFile(context);
                 if (reportFile.exists()) {
                     writeReport(context, "\n\nAndroid ApplicationExitInfo\n" + exitDetails, true);
@@ -130,12 +204,13 @@ final class NativeCrashReportStore {
         StringBuilder report = new StringBuilder()
             .append("Exit reason: ").append(exitReasonName(info.getReason()))
             .append(" (code ").append(info.getReason()).append(")\n")
-            .append("Exit time: ").append(DateFormat.getDateTimeInstance().format(new Date(info.getTimestamp())))
-            .append("\n");
-        if (info.getStatus() != 0) report.append("Status / signal: ").append(info.getStatus()).append("\n");
-        if (info.getDescription() != null && !info.getDescription().isEmpty()) {
-            report.append("Description: ").append(info.getDescription()).append("\n");
-        }
+            .append("Status / signal: ").append(info.getStatus()).append("\n")
+            .append("Description: ").append(info.getDescription() == null ? "" : info.getDescription()).append("\n")
+            .append("Importance: ").append(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? info.getImportance() : "unavailable").append("\n")
+            .append("PSS: ").append(info.getPss()).append(" KB\n")
+            .append("RSS: ").append(info.getRss()).append(" KB\n")
+            .append("Timestamp: ").append(info.getTimestamp()).append(" (")
+            .append(DateFormat.getDateTimeInstance().format(new Date(info.getTimestamp()))).append(")\n");
         return report.toString();
     }
 
@@ -150,6 +225,30 @@ final class NativeCrashReportStore {
 
     private static File reportFile(Context context) {
         return new File(context.getFilesDir(), REPORT_FILE);
+    }
+
+    private static File breadcrumbsFile(Context context) {
+        return new File(context.getFilesDir(), BREADCRUMBS_FILE);
+    }
+
+    private static List<String> readBreadcrumbLines(File file) {
+        List<String> lines = new ArrayList<>();
+        if (!file.isFile()) return lines;
+        try (BufferedReader reader = new BufferedReader(
+            new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8)
+        )) {
+            String line;
+            while ((line = reader.readLine()) != null) lines.add(line);
+        } catch (IOException error) {
+            Log.e(TAG, "Could not read the breadcrumb log.", error);
+        }
+        return lines;
+    }
+
+    private static String safeDetail(String value) {
+        if (value == null) return "(none)";
+        String normalized = value.replace('\r', ' ').replace('\n', ' ');
+        return normalized.length() > 2048 ? normalized.substring(0, 2048) : normalized;
     }
 
     private static void writeReport(Context context, String report, boolean append) {

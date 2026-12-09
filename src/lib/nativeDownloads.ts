@@ -15,15 +15,35 @@ type SavedDownload = {
 type NativeDownloadBridge = {
   saveFile(options: { data: string; fileName: string; mimeType: string }): Promise<NativeDownloadResult>;
   downloadUrl(options: { url: string; fileName: string; mimeType: string }): Promise<NativeDownloadResult>;
+  recordStackCardTap(options: { stackCardId: string; plantCode: string; binNo: string; materialCode: string }): Promise<void>;
   openAppSettings(): Promise<void>;
-  openFile(options: { uri: string; mimeType: string }): Promise<void>;
-  shareFile(options: { uri: string; mimeType: string; title: string }): Promise<void>;
+  openFile(options: { uri: string; mimeType: string; fileName?: string }): Promise<void>;
+  shareFile(options: { uri: string; mimeType: string; title: string; fileName?: string }): Promise<void>;
   setZoomEnabled(options: { enabled: boolean }): Promise<void>;
   printCurrentPage(options: { title: string }): Promise<void>;
 };
 
 const NativeDownloads = registerPlugin<NativeDownloadBridge>("SikkaDownloads");
 type WebViewDownload = { url: string; fileName: string; mimeType: string };
+
+export function isAndroidWebView() {
+  if (typeof navigator === "undefined") return false;
+  const userAgent = navigator.userAgent;
+  return /android/i.test(userAgent)
+    && (/;\s*wv\)/i.test(userAgent)
+      || /SikkaInventoryAndroidWebView/i.test(userAgent)
+      || Capacitor.isNativePlatform());
+}
+
+export function recordNativeStackCardTap(card: { _id: string; plantCode: string; binNo: string; materialCode: string }) {
+  if (Capacitor.getPlatform() !== "android") return;
+  void NativeDownloads.recordStackCardTap({
+    stackCardId: card._id,
+    plantCode: card.plantCode,
+    binNo: card.binNo,
+    materialCode: card.materialCode
+  }).catch(error => console.error("Could not record Stack Card tap diagnostics:", error));
+}
 
 export function setNativeZoomEnabled(enabled: boolean) {
   if (!Capacitor.isNativePlatform()) return;
@@ -60,9 +80,6 @@ async function blobToBase64(blob: Blob) {
 
 export async function saveDownload(blob: Blob, fileName: string, mimeType: string): Promise<SavedDownload> {
   if (Capacitor.isNativePlatform()) {
-    if (mimeType.toLowerCase() === "application/pdf") {
-      throw new Error("PDF files must be downloaded from the authenticated server URL.");
-    }
     const result = await NativeDownloads.saveFile({ data: await blobToBase64(blob), fileName, mimeType });
     return { native: true, ...result, mimeType };
   }
@@ -182,8 +199,8 @@ export function notifyNativeDownload(file: SavedDownload, label: string) {
   if (!file.uri) return;
   const perform = (action: "openFile" | "shareFile") => {
     const request = action === "openFile"
-      ? NativeDownloads.openFile({ uri: file.uri!, mimeType: file.mimeType })
-      : NativeDownloads.shareFile({ uri: file.uri!, mimeType: file.mimeType, title: file.fileName });
+      ? NativeDownloads.openFile({ uri: file.uri!, mimeType: file.mimeType, fileName: file.fileName })
+      : NativeDownloads.shareFile({ uri: file.uri!, mimeType: file.mimeType, title: file.fileName, fileName: file.fileName });
     void request.catch(error => toast.error(error instanceof Error ? error.message : "The downloaded file could not be opened."));
   };
   toast.success(`${label} saved in Downloads: ${file.fileName}`, {
@@ -229,6 +246,9 @@ async function handleWebViewDownload(download: WebViewDownload) {
     const response = await fetch(url.href, { credentials: "include" });
     if (!response.ok) throw new Error(`The download failed with HTTP ${response.status}.`);
     const blob = await response.blob();
+    if (blob.size > 8 * 1024 * 1024) {
+      throw new Error("This in-app download is too large to safely pass to Android Downloads.");
+    }
     const fileName = filenameFromResponse(response, download.fileName);
     const mimeType = response.headers.get("content-type")?.split(";")[0] || download.mimeType || blob.type || "application/octet-stream";
     const saved = await saveDownload(blob, fileName, mimeType);

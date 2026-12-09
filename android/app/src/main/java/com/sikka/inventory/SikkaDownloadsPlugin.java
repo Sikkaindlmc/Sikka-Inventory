@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.ClipData;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -35,6 +36,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.HashMap;
 import java.util.Map;
@@ -75,6 +77,21 @@ public class SikkaDownloadsPlugin extends Plugin {
             return;
         }
         enqueueDownload(call);
+    }
+
+    @PluginMethod
+    public void recordStackCardTap(PluginCall call) {
+        try {
+            String details = "stackCardId=" + call.getString("stackCardId", "")
+                + ", plantCode=" + call.getString("plantCode", "")
+                + ", binNo=" + call.getString("binNo", "")
+                + ", materialCode=" + call.getString("materialCode", "");
+            NativeCrashReportStore.recordStackCardTap(getContext(), details);
+            call.resolve();
+        } catch (RuntimeException error) {
+            Log.e(TAG, "Could not record Stack Card tap diagnostics.", error);
+            call.reject("Could not record Stack Card tap diagnostics.", error);
+        }
     }
 
     private void requestLegacyStoragePermission(PluginCall call) {
@@ -374,7 +391,10 @@ public class SikkaDownloadsPlugin extends Plugin {
         }
 
         try {
-            Uri uri = Uri.parse(value);
+            Uri sourceUri = Uri.parse(value);
+            Uri uri = "application/pdf".equalsIgnoreCase(mimeType)
+                ? copyPdfToFileProvider(sourceUri, call.getString("fileName", "StackCard.pdf"))
+                : sourceUri;
             Intent intent = new Intent(action);
             if (chooser) {
                 intent.setType(mimeType);
@@ -384,12 +404,45 @@ public class SikkaDownloadsPlugin extends Plugin {
                 intent.setDataAndType(uri, mimeType);
             }
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.setClipData(ClipData.newUri(getContext().getContentResolver(), "Sikka Inventory file", uri));
             getActivity().startActivity(chooser ? Intent.createChooser(intent, "Share file") : intent);
             call.resolve();
         } catch (Exception error) {
             Log.e(TAG, chooser ? "Could not share the saved file." : "Could not open the saved file.", error);
             call.reject(chooser ? "Unable to share the downloaded file." : "No app could open this file.", error);
         }
+    }
+
+    private Uri copyPdfToFileProvider(Uri sourceUri, String fileName) throws IOException {
+        if (!"content".equalsIgnoreCase(sourceUri.getScheme())) {
+            throw new IOException("The PDF download did not provide a secure content URI.");
+        }
+        File directory = new File(getContext().getCacheDir(), "downloaded");
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw new IOException("The private PDF cache could not be created.");
+        }
+        String safeName = safeFileName(fileName);
+        if (safeName.isEmpty()) safeName = "StackCard.pdf";
+        File target = new File(directory, System.nanoTime() + "-" + safeName);
+        try (InputStream input = getContext().getContentResolver().openInputStream(sourceUri);
+             FileOutputStream output = new FileOutputStream(target)) {
+            if (input == null) throw new IOException("The downloaded PDF could not be opened.");
+            byte[] buffer = new byte[16 * 1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            output.flush();
+            output.getFD().sync();
+        } catch (IOException error) {
+            if (target.exists() && !target.delete()) {
+                Log.w(TAG, "Could not remove an incomplete PDF cache file.");
+            }
+            throw error;
+        }
+        return FileProvider.getUriForFile(
+            getContext(),
+            getContext().getPackageName() + ".fileprovider",
+            target
+        );
     }
 
     private String safeFileName(String fileName) {

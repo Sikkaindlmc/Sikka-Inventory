@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { formatStackCardPageSerial, parseStackCardPageRange, splitStackCardRows, stackCardPageCount, STACK_CARD_ROWS_PER_PAGE } from "@/lib/stackCardLayout";
 import { buildStackCardDisplayRows, STACK_CARD_COLUMNS } from "@/lib/stackCardDisplayRows";
 import { stackCardFileName } from "@/lib/stackCardFileName";
-import { downloadFileFromUrl, usesWebShareForFiles } from "@/lib/nativeDownloads";
+import { downloadFileFromUrl, isAndroidWebView, usesWebShareForFiles } from "@/lib/nativeDownloads";
 import { StackCardData } from "@/types";
 import { useI18n } from "@/i18n";
 
@@ -110,7 +110,7 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
     try {
       const saved = await downloadFileFromUrl(urlForPages(selected), getFileName(), "application/pdf");
       if (saved.fallbackUrl) {
-        if (Capacitor.isNativePlatform()) {
+        if (isAndroidWebView()) {
           throw new Error("PDF files cannot be previewed inside the Android app.");
         }
         const viewerUrl = new URL(saved.fallbackUrl, window.location.href);

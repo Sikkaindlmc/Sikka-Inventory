@@ -7,7 +7,7 @@ import { fetcher } from "@/lib/client";
 import { StackCardData } from "@/types";
 import Loader from "@/components/common/Loader";
 import { useI18n } from "@/i18n";
-import { setNativeZoomEnabled } from "@/lib/nativeDownloads";
+import { isAndroidWebView, setNativeZoomEnabled } from "@/lib/nativeDownloads";
 
 const StackCardHtmlPreview = dynamic(() => import("@/components/report/StackCardHtmlPreview"), {
   ssr: false,
@@ -33,7 +33,7 @@ type Props = {
 export default function StackCardPreviewModal({ stackCardId, plantCode, binNo, materialId, purpose, onClose }: Props) {
   const { t } = useI18n();
   const [page, setPage] = useState(1);
-  const isNative = Capacitor.isNativePlatform();
+  const isNative = Capacitor.isNativePlatform() || isAndroidWebView();
   const detailQuery = new URLSearchParams({
     ...(isNative ? { page: String(page), limit: "20" } : {}),
     ...(purpose ? { purpose } : {})
