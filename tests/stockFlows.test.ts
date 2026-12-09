@@ -178,6 +178,7 @@ test("Stack Card HTML and PDF share row values, weights, dates and deleted entri
   assert.equal(displayRows[1].documentNo, "IN-25");
   assert.equal(displayRows[2].documentNo, "OUT-10");
   assert.equal(displayRows[2].tx.isDeleted, true);
+  assert.equal(buildStackCardDisplayRows(rows.slice(2), rows[1].balance)[0].opening, "125");
 });
 
 test("Stack Card ledger rows show BIN transfer endpoints, shortage and physical weight balances", () => {

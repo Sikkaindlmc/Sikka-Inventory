@@ -18,7 +18,7 @@ function escapeRegex(value: string) {
 
 async function patchHandler(request: Request, context: Context) {
   try {
-    const user = await requireUser();
+    const user = await requireUser("masters");
     if (!hasCategoryMasterPermission(user, "edit")) throw new Error("FORBIDDEN");
     if (!mongoose.Types.ObjectId.isValid(context.params.id)) throw new Error("Category not found.");
     const input = z.object({ categoryName: z.string().trim().min(1).max(80) }).strict().parse(await request.json());
@@ -55,7 +55,7 @@ async function patchHandler(request: Request, context: Context) {
 
 async function deleteHandler(request: Request, context: Context) {
   try {
-    const user = await requireUser();
+    const user = await requireUser("masters");
     if (!hasCategoryMasterPermission(user, "delete")) throw new Error("FORBIDDEN");
     if (!mongoose.Types.ObjectId.isValid(context.params.id)) throw new Error("Category not found.");
     z.object({ confirmation: z.literal("DELETE") }).strict().parse(await request.json());

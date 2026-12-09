@@ -5,6 +5,7 @@ import { connectDB } from "@/lib/db";
 import { User } from "@/lib/models";
 import { createSession } from "@/lib/auth";
 import { loginSchema } from "@/lib/validation";
+import { getDefaultRouteForUser } from "@/lib/permissions";
 
 function logLoginError(error: unknown) {
   const uri = process.env.MONGODB_URI;
@@ -39,7 +40,12 @@ async function postHandler(request: Request) {
       role: user.role, accessPages: user.accessPages, accessPlants: user.accessPlants,
       authVersion: user.authVersion ?? 0
     });
-    return NextResponse.json({ success: true, message: "Signed in successfully." });
+    const redirectTo = getDefaultRouteForUser({
+      role: user.role,
+      accessPages: user.accessPages,
+      categoryPermissions: user.categoryPermissions
+    });
+    return NextResponse.json({ success: true, message: "Signed in successfully.", redirectTo: redirectTo || "/" });
   } catch (error) {
     logLoginError(error);
     return NextResponse.json({ success: false, message: "Server error" }, { status: 500 });

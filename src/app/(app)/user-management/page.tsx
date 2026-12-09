@@ -1,2 +1,7 @@
 import UserList from "@/components/users/UserList";
-export default function UserManagementPage() { return <UserList/>; }
+import { ensurePageAccess } from "@/lib/pageAccess";
+
+export default async function UserManagementPage() {
+  if (!await ensurePageAccess("users")) return null;
+  return <UserList/>;
+}

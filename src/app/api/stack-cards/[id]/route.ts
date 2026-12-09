@@ -46,7 +46,25 @@ async function getHandler(request: Request, context: Context) {
     ]);
     if (!plant || !material) throw new Error("Plant or material not found.");
     const calculated = getLatestCardBalance(transactions, material.qtyType, material.packWeight);
-    return NextResponse.json({ stackCard, plant, material, rows: calculated.rows, balance: calculated.balance });
+    const paginationRequested = url.searchParams.has("page") || url.searchParams.has("limit");
+    if (!paginationRequested) {
+      return NextResponse.json({ stackCard, plant, material, rows: calculated.rows, balance: calculated.balance });
+    }
+
+    const page = z.coerce.number().int().min(1).parse(url.searchParams.get("page") || "1");
+    const limit = z.coerce.number().int().min(1).max(100).parse(url.searchParams.get("limit") || "20");
+    const start = (page - 1) * limit;
+    return NextResponse.json({
+      stackCard,
+      plant,
+      material,
+      rows: calculated.rows.slice(start, page * limit),
+      balance: calculated.balance,
+      rowCount: calculated.rows.length,
+      openingBalanceBeforePage: start > 0 ? calculated.rows[start - 1]?.balance || 0 : 0,
+      page,
+      pages: Math.ceil(calculated.rows.length / limit)
+    });
   } catch (error) { return apiError(error); }
 }
 

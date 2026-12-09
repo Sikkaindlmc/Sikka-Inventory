@@ -38,7 +38,7 @@ async function getHandler(request: Request) {
       return NextResponse.json(items, { headers: { "Cache-Control": "no-store, max-age=0" } });
     }
 
-    const user = await requireUser();
+    const user = await requireUser("masters");
     if (!hasAnyCategoryMasterPermission(user)) throw new Error("FORBIDDEN");
     await connectDB();
 
@@ -77,7 +77,7 @@ async function getHandler(request: Request) {
 
 async function postHandler(request: Request) {
   try {
-    const user = await requireUser();
+    const user = await requireUser("masters");
     if (!hasCategoryMasterPermission(user, "add")) throw new Error("FORBIDDEN");
     const input = z.object({
       plantId: z.string().min(1),

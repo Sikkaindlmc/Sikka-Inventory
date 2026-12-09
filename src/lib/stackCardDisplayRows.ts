@@ -59,8 +59,8 @@ function formatStackCardDocumentNo(tx: Tx) {
   return lines.join("\n");
 }
 
-export function buildStackCardDisplayRows(rows: Tx[]): StackCardDisplayRow[] {
-  let previousBalance = 0;
+export function buildStackCardDisplayRows(rows: Tx[], openingBalance = 0): StackCardDisplayRow[] {
+  let previousBalance = openingBalance;
   return rows.map(tx => {
     const opening = tx.type === "OPENING" ? tx.qty : previousBalance;
     const balance = tx.balance;

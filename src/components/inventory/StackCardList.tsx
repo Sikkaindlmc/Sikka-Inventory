@@ -1,7 +1,8 @@
 "use client";
 import useSWR from "swr";
-import { useEffect } from "react";
-import { Cpu, Eye, Pencil, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Capacitor } from "@capacitor/core";
+import { ChevronLeft, ChevronRight, Cpu, Eye, Pencil, Trash2 } from "lucide-react";
 import { fetcher, fmt, dateTime } from "@/lib/client";
 import { Material, Plant, StackCard, User } from "@/types";
 import Panel from "@/components/common/Panel";
@@ -12,22 +13,38 @@ function getMaterial(card: StackCard) {
   return typeof card.materialId === "object" ? card.materialId as Material : null;
 }
 
+type StackCardListResult = { items: StackCard[]; page?: number; pages?: number; total?: number };
+
 export default function StackCardList({ user, plants, plantCode, refreshKey, onPreview, onDetails, onEdit, onDelete }: {
   user: User; plants: Plant[]; plantCode: string; refreshKey: number; onPreview: (id: string) => void; onDetails: (id: string) => void;
   onEdit: (card: StackCard) => void; onDelete: (card: StackCard) => void;
 }) {
   const { t } = useI18n();
-  const key = plantCode ? `/api/stack-cards?plantCode=${encodeURIComponent(plantCode)}` : "/api/stack-cards";
-  const { data, error, isLoading, mutate } = useSWR<{ items: StackCard[] }>(key, fetcher);
+  const [page, setPage] = useState(1);
+  const isNative = Capacitor.isNativePlatform();
+  const paginatedQuery = new URLSearchParams({
+    ...(plantCode ? { plantCode } : {}),
+    page: String(page),
+    limit: "20"
+  });
+  const key = isNative
+    ? `/api/stack-cards?${paginatedQuery}`
+    : plantCode ? `/api/stack-cards?plantCode=${encodeURIComponent(plantCode)}` : "/api/stack-cards";
+  const { data, error, isLoading, mutate } = useSWR<StackCardListResult>(key, fetcher);
   useEffect(() => { if (refreshKey) void mutate(); }, [refreshKey, mutate]);
+  useEffect(() => { setPage(1); }, [plantCode]);
+  useEffect(() => {
+    if (isNative && data?.pages && page > data.pages) setPage(data.pages);
+  }, [data, isNative, page]);
   return <Panel className="mb-3">
     <div className="flex items-center justify-between border-b border-line px-4 py-3 sm:px-5">
-      <div><h2 className="text-sm font-semibold">{t("Stack Cards")}</h2><p className="mt-1 text-xs text-slate-500">{data?.items.length || 0} {t("records")} · {t("select a balance to view full history")}</p></div>
+      <div><h2 className="text-sm font-semibold">{t("Stack Cards")}</h2><p className="mt-1 text-xs text-slate-500">{data?.total ?? data?.items.length ?? 0} {t("records")} · {t("select a balance to view full history")}</p></div>
     </div>
     {error ? <div role="alert" className="p-5 text-sm text-red-600">{error.message}</div>
       : isLoading ? <Loader/>
         : !data?.items.length ? <p role="status" className="px-4 py-3 text-sm text-slate-500">{t("No Stack Cards found")}</p>
-          : <div className="stack-card-grid grid items-start gap-3 p-3 sm:gap-4 sm:p-4">{data.items.map(card => {
+          : <>
+          <div className="stack-card-grid grid items-start gap-3 p-3 sm:gap-4 sm:p-4">{data.items.map(card => {
             const material = getMaterial(card);
             const plant = plants.find(item => item.plantCode === card.plantCode);
             const tone = cardTone(card.category);
@@ -74,7 +91,15 @@ export default function StackCardList({ user, plants, plantCode, refreshKey, onP
               </div>
               <button type="button" onClick={() => onDetails(card._id)} aria-label={t("View transaction history for {bin}, balance {quantity} {unit}", { bin: card.binNo, quantity, unit })} className="absolute bottom-3 right-3 z-10 h-12 w-36 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/90"/>
             </article>;
-          })}</div>}
+          })}</div>
+          {isNative && data.pages && data.pages > 1 && <div className="flex items-center justify-between border-t border-line px-4 py-3">
+            <span className="text-xs text-slate-500">{t("Page {page} of {pages}", { page, pages: data.pages })}</span>
+            <div className="flex gap-2">
+              <button type="button" aria-label={t("Previous page")} disabled={page <= 1} onClick={() => setPage(value => value - 1)} className="grid h-10 w-10 place-items-center rounded-lg border border-line disabled:opacity-40"><ChevronLeft size={17}/></button>
+              <button type="button" aria-label={t("Next page")} disabled={page >= data.pages} onClick={() => setPage(value => value + 1)} className="grid h-10 w-10 place-items-center rounded-lg border border-line disabled:opacity-40"><ChevronRight size={17}/></button>
+            </div>
+          </div>}
+          </>}
   </Panel>;
 }
 

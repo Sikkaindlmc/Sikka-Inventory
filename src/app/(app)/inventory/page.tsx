@@ -1,2 +1,7 @@
 import InventoryPage from "@/components/inventory/InventoryPage";
-export default function InventoryRoute() { return <InventoryPage/>; }
+import { ensurePageAccess } from "@/lib/pageAccess";
+
+export default async function InventoryRoute() {
+  if (!await ensurePageAccess("inventory")) return null;
+  return <InventoryPage/>;
+}

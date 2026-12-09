@@ -76,10 +76,17 @@ async function getHandler(request: Request) {
       if (!mongoose.Types.ObjectId.isValid(materialId)) throw new Error("Choose a valid material.");
       filter.materialId = new mongoose.Types.ObjectId(materialId);
     }
-    const cards = await StackCard.find(filter)
+    const paginationRequested = url.searchParams.has("page") || url.searchParams.has("limit");
+    const page = z.coerce.number().int().min(1).parse(url.searchParams.get("page") || "1");
+    const limit = z.coerce.number().int().min(1).max(100).parse(url.searchParams.get("limit") || "20");
+    const cardsQuery = StackCard.find(filter)
       .populate("materialId", "materialCode materialName qtyType packWeight loose")
-      .sort({ plantCode: 1, binPrefix: 1, binSequence: 1, category: 1 })
-      .lean();
+      .sort({ plantCode: 1, binPrefix: 1, binSequence: 1, category: 1 });
+    if (paginationRequested) cardsQuery.skip((page - 1) * limit).limit(limit);
+    const [cards, total] = await Promise.all([
+      cardsQuery.lean(),
+      paginationRequested ? StackCard.countDocuments(filter) : Promise.resolve(0)
+    ]);
     const [balances, legacyBalances] = cards.length ? await Promise.all([
       Transaction.aggregate([
         { $match: { stackCardId: { $in: cards.map(card => card._id) }, isDeleted: { $ne: true } } },
@@ -109,7 +116,9 @@ async function getHandler(request: Request) {
       if (cardId) balanceByCard.set(cardId, (balanceByCard.get(cardId) || 0) + row.balance);
     }
     const items = cards.map(card => ({ ...card, balance: balanceByCard.get(String(card._id)) || 0 }));
-    return NextResponse.json({ items });
+    return NextResponse.json(paginationRequested
+      ? { items, page, pages: Math.ceil(total / limit), total }
+      : { items });
   } catch (error) { return apiError(error); }
 }
 

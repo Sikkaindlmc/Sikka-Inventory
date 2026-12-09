@@ -1,6 +1,6 @@
 "use client";
 import { ReactNode, useEffect, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import Sidebar, { allowedLinks } from "@/components/layout/Sidebar";
 import MobileNav from "@/components/layout/MobileNav";
@@ -16,7 +16,6 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   const { user, isUnauthorized, mutate } = useAuth();
   const { t, setLanguage } = useI18n();
   const router = useRouter();
-  const pathname = usePathname();
   const [drawer, setDrawer] = useState(false);
   useEffect(() => {
     if (user?.language) setLanguage(user.language);
@@ -24,10 +23,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (isUnauthorized) {
       router.replace("/login");
-      return;
     }
-    if (user && pathname !== "/" && !allowedLinks(user).some(link => pathname.startsWith(link.path))) router.replace("/forbidden");
-  }, [isUnauthorized, pathname, router, user]);
+  }, [isUnauthorized, router]);
   if (!user) return <div className="min-h-[100dvh] animate-pulse bg-canvas p-6"><div className="h-14 rounded-xl bg-white"/><div className="mt-8 h-64 rounded-2xl bg-white"/></div>;
   async function logout() {
     try {
@@ -37,6 +34,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     }
     catch (err) { toast.error(err instanceof Error ? err.message : t("Unable to sign out.")); }
   }
+  if (allowedLinks(user).length === 0) return <main className="grid min-h-[100dvh] place-items-center bg-canvas p-6 text-center"><section className="max-w-md rounded-2xl bg-white p-8 shadow-sm"><h1 className="text-xl font-semibold text-ink">{t("No page access assigned. Please contact Admin.")}</h1><button onClick={logout} className="mt-6 inline-flex min-h-11 items-center gap-2 rounded-xl bg-forest px-5 text-sm font-semibold text-white"><LogOut size={17}/>{t("Sign out")}</button></section></main>;
   return <div className="min-h-[100dvh] bg-[#174c3c] pt-[env(safe-area-inset-top)]"><Sidebar user={user} onLogout={() => { void logout(); }}/>
     {drawer && <div className="no-print fixed inset-0 z-50 bg-black/35 lg:hidden" onClick={() => setDrawer(false)}><div className="flex h-full w-[min(84vw,320px)] flex-col bg-white pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] shadow-2xl" onClick={event => event.stopPropagation()}>
       <div className="flex items-center justify-between border-b border-line"><Brand/><button className="mr-3 grid h-11 w-11 place-items-center rounded-xl" onClick={() => setDrawer(false)} aria-label={t("Close menu")}><X size={20}/></button></div>

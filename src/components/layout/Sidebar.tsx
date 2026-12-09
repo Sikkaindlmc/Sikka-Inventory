@@ -5,6 +5,7 @@ import { User } from "@/types";
 import Brand from "@/components/layout/Brand";
 import { useI18n } from "@/i18n";
 import UserAvatar from "@/components/layout/UserAvatar";
+import { hasPageAccess } from "@/lib/permissions";
 const links = [
   { path: "/dashboard", title: "Dashboard", key: "dashboard", icon: LayoutDashboard },
   { path: "/data-master", title: "Data Master", key: "masters", icon: Building2 },
@@ -13,11 +14,7 @@ const links = [
   { path: "/user-management", title: "User Management", key: "users", icon: Users }
 ];
 export function allowedLinks(user: User) {
-  return links.filter(item => item.key === "users"
-    ? user.role === "admin"
-    : item.key === "masters"
-      ? user.role === "admin" || user.accessPages.includes("masters") || Boolean(user.categoryPermissions?.length)
-      : user.role === "admin" || user.accessPages.includes(item.key));
+  return links.filter(item => hasPageAccess(user, item.key));
 }
 export default function Sidebar({ user, onLogout }: { user: User; onLogout: () => void }) {
   const pathname = usePathname();

@@ -1,5 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Capacitor } from "@capacitor/core";
 import useSWR from "swr";
 import { fetcher, fmt, dateTime } from "@/lib/client";
 import { EditHistory, StackCardData, Tx } from "@/types";
@@ -22,7 +24,15 @@ function reference(tx: Tx, t: (key: string) => string) {
 export default function StackCardDetailsModal({ stackCardId, onClose }: { stackCardId: string; onClose: () => void }) {
   const { t } = useI18n();
   const [showAllEdits, setShowAllEdits] = useState(false);
-  const { data, error, isLoading } = useSWR<StackCardData>(`/api/stack-cards/${encodeURIComponent(stackCardId)}`, fetcher);
+  const [page, setPage] = useState(1);
+  const isNative = Capacitor.isNativePlatform();
+  const { data, error, isLoading } = useSWR<StackCardData & { rowCount?: number; page?: number; pages?: number }>(
+    `/api/stack-cards/${encodeURIComponent(stackCardId)}${isNative ? `?page=${page}&limit=20` : ""}`,
+    fetcher
+  );
+  useEffect(() => {
+    if (isNative && data?.pages && page > data.pages) setPage(data.pages);
+  }, [data, isNative, page]);
   const unit = data?.material.qtyType || data?.stackCard.qtyType || "";
   const editHistory = [...(data?.stackCard.editHistory || [])].reverse();
   const visibleEdits = showAllEdits ? editHistory : editHistory.slice(0, 5);
@@ -45,7 +55,7 @@ export default function StackCardDetailsModal({ stackCardId, onClose }: { stackC
             {!visibleEdits.length ? <p className="text-xs text-slate-500">{t("No edit history available.")}</p>
               : <ol className="space-y-3">{visibleEdits.map((entry, index) => <EditHistoryItem key={`${entry.editedAt || "legacy"}-${index}`} entry={entry}/>)}</ol>}
           </section>
-          {!data.rows.length ? <EmptyState title="No transaction history" note="This Stack Card has no recorded movements."/> : <>
+          {!(data.rowCount ?? data.rows.length) ? <EmptyState title="No transaction history" note="This Stack Card has no recorded movements."/> : <>
             <div className="hidden overflow-x-auto rounded-xl border border-line md:block">
               <table className="w-full min-w-[980px] text-left text-xs">
                 <thead className="bg-canvas text-[10px] uppercase tracking-wide text-slate-500"><tr>
@@ -68,6 +78,13 @@ export default function StackCardDetailsModal({ stackCardId, onClose }: { stackC
                 <Info label="Entered By" value={tx.createdBy.fullName} deleted={tx.isDeleted}/>
               </div>
             </article>)}</div>
+            {isNative && data.pages && data.pages > 1 && <div className="mt-4 flex items-center justify-between border-t border-line pt-3">
+              <span className="text-xs text-slate-500">{t("Page {page} of {pages}", { page: data.page ?? page, pages: data.pages })}</span>
+              <div className="flex gap-2">
+                <button type="button" aria-label={t("Previous page")} disabled={page <= 1} onClick={() => setPage(value => value - 1)} className="grid h-10 w-10 place-items-center rounded-lg border border-line disabled:opacity-40"><ChevronLeft size={17}/></button>
+                <button type="button" aria-label={t("Next page")} disabled={page >= data.pages} onClick={() => setPage(value => value + 1)} className="grid h-10 w-10 place-items-center rounded-lg border border-line disabled:opacity-40"><ChevronRight size={17}/></button>
+              </div>
+            </div>}
           </>}
         </>}
   </Modal>;

@@ -76,7 +76,8 @@ export default function LoginForm() {
     }
 
     setSuccess(true);
-    window.setTimeout(() => router.replace("/dashboard"), 500);
+    const redirectTo = typeof responseBody.redirectTo === "string" ? responseBody.redirectTo : "/";
+    window.setTimeout(() => router.replace(redirectTo), 500);
   }
 
   const disabled = !hydrated || busy || success;
