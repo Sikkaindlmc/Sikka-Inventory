@@ -1,7 +1,6 @@
 import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
-import React from "react";
 import { renderToBuffer } from "@react-pdf/renderer";
 import StackCardDocument, { registerStackCardFont } from "../src/components/report/StackCardDocument";
 import { calculateRunningBalance, calculateRunningWeight, categoryTotals, checkOutwardTimeline, checkOutwardWeightTimeline, getLatestCardBalance, getStackCardWeight, negativeBalanceDate } from "../src/lib/stockCalc";
@@ -143,7 +142,7 @@ test("Stack Card PDF renders two rows, a full page and 61 rows as 1, 1 and 4 A4 
         isDeleted: false
       } as Tx))
     } as StackCardData;
-    const pdf = await renderToBuffer(React.createElement(StackCardDocument, { data }));
+    const pdf = await renderToBuffer(StackCardDocument({ data }));
     const pdfText = pdf.toString("latin1");
     const pageCount = pdfText.match(/\/Count\s+(\d+)/)?.[1];
     assert.ok(pageCount, "PDF should include a page tree count");
@@ -156,7 +155,7 @@ test("Stack Card PDF renders two rows, a full page and 61 rows as 1, 1 and 4 A4 
       assert.ok(Math.abs(Number(mediaBox[2]) - 595.28) < 1, `PDF page height was ${mediaBox[2]}pt; boxes were ${mediaBoxes.map(box => `${box[1]}x${box[2]}`).join(", ")}`);
     }
     if (rowCount === 61) {
-      const selectedPdf = await renderToBuffer(React.createElement(StackCardDocument, { data, selectedPages: [2] }));
+      const selectedPdf = await renderToBuffer(StackCardDocument({ data, selectedPages: [2] }));
       assert.match(selectedPdf.toString("latin1"), /\/Count\s+1\b/, "A selected page range should contain only the requested page.");
     }
   }

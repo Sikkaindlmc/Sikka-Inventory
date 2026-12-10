@@ -45,7 +45,7 @@ export default function StackCardDetailsModal({ stackCardId, onClose }: { stackC
             {!visibleEdits.length ? <p className="text-xs text-slate-500">{t("No edit history available.")}</p>
               : <ol className="space-y-3">{visibleEdits.map((entry, index) => <EditHistoryItem key={`${entry.editedAt || "legacy"}-${index}`} entry={entry}/>)}</ol>}
           </section>
-          {!(data.rowCount ?? data.rows.length) ? <EmptyState title="No transaction history" note="This Stack Card has no recorded movements."/> : <>
+          {!data.rows.length ? <EmptyState title="No transaction history" note="This Stack Card has no recorded movements."/> : <>
             <div className="hidden overflow-x-auto rounded-xl border border-line md:block">
               <table className="w-full min-w-[980px] text-left text-xs">
                 <thead className="bg-canvas text-[10px] uppercase tracking-wide text-slate-500"><tr>

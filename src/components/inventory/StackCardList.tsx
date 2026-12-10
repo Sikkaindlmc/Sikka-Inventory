@@ -24,7 +24,7 @@ export default function StackCardList({ user, plants, plantCode, refreshKey, onP
   useEffect(() => { if (refreshKey) void mutate(); }, [refreshKey, mutate]);
   return <Panel className="mb-3">
     <div className="flex items-center justify-between border-b border-line px-4 py-3 sm:px-5">
-      <div><h2 className="text-sm font-semibold">{t("Stack Cards")}</h2><p className="mt-1 text-xs text-slate-500">{data?.total ?? data?.items.length ?? 0} {t("records")} · {t("select a balance to view full history")}</p></div>
+      <div><h2 className="text-sm font-semibold">{t("Stack Cards")}</h2><p className="mt-1 text-xs text-slate-500">{data?.items.length ?? 0} {t("records")} · {t("select a balance to view full history")}</p></div>
     </div>
     {error ? <div role="alert" className="p-5 text-sm text-red-600">{error.message}</div>
       : isLoading ? <Loader/>
