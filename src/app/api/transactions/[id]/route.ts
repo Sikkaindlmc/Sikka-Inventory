@@ -5,10 +5,11 @@ import { allowedPlantFilter, apiError, requireUser } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { formatBinCode, parseBinCode } from "@/lib/binCode";
 import { isDuplicateKeyError, STACK_CARD_DUPLICATE_MESSAGE, stackCardDuplicateFields } from "@/lib/duplicateValidation";
-import { BinRange, Material, Plant, StackCard, Transaction, TransactionAudit, TransitTypeEntry } from "@/lib/models";
+import { BinRange, Material, Plant, StackCard, Transaction, TransactionAudit } from "@/lib/models";
 import { negativeBalanceDate, negativeWeightDate } from "@/lib/stockCalc";
 import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
-import { isBinToBinTransfer, isInternalTransfer } from "@/lib/transitType";
+import { isBinToBinTransfer, isInternalTransfer, normalizeTransitType } from "@/lib/transitType";
+import { findConfiguredTransitType, transitTypeConfigurationError } from "@/lib/transitTypeConfiguration";
 import { convertQuantity } from "@/lib/weightCalc";
 import { calculateBinTransfer, transferDocumentLabel } from "@/lib/binTransfer";
 import { withApiResponse } from "@/lib/apiResponse";
@@ -101,7 +102,8 @@ async function patchHandler(request: Request, context: Context) {
         if (transferOutward && ["plantCode", "materialId"].some(key => key in input)) {
           throw new Error("Plant and material cannot be changed on a linked BIN transfer.");
         }
-        if (transferOutward && input.transitType !== undefined && input.transitType !== transaction.transitType) {
+        if (transferOutward && input.transitType !== undefined &&
+            normalizeTransitType(input.transitType) !== normalizeTransitType(transaction.transitType || "")) {
           throw new Error("The Transit Type cannot be changed on a linked BIN transfer.");
         }
         if (input.shortageKg !== undefined && !isTransferOutward) {
@@ -128,11 +130,12 @@ async function patchHandler(request: Request, context: Context) {
         const materialId = input.materialId || String(stackCard.materialId);
         const material = await Material.findOne({ _id: materialId, ...materialPlantFilter(plantCode), active: true }).session(session);
         if (!material) throw new Error("Choose an active material for this plant.");
-        if (input.transitType !== undefined && input.transitType !== transaction.transitType) {
-          const configured = await TransitTypeEntry.exists({
-            plantCode, materialId: material._id, inventoryType: transaction.type, transitType: input.transitType
-          }).session(session);
-          if (!configured) throw new Error("Choose a Transit Type configured for this plant, material and inventory type.");
+        if (input.transitType !== undefined &&
+            normalizeTransitType(input.transitType) !== normalizeTransitType(transaction.transitType || "")) {
+          const configured = await findConfiguredTransitType({
+            plantCode, materialIds: [material._id], inventoryType: transaction.type, transitType: input.transitType, session
+          });
+          if (!configured) throw transitTypeConfigurationError(plantCode, material.materialCode, transaction.type, input.transitType);
         }
         const category = stackCard.category;
 

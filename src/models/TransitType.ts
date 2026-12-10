@@ -1,4 +1,5 @@
 import mongoose, { Model, Schema } from "mongoose";
+import { normalizeTransitType } from "@/lib/transitType";
 
 export type TransitTypeRecord = {
   plantCode: string;
@@ -15,7 +16,7 @@ const schema = new Schema<TransitTypeRecord>({
   materialId: { type: Schema.Types.ObjectId, ref: "Material", required: true },
   inventoryType: { type: String, enum: ["INWARD", "OUTWARD"], required: true },
   transitType: { type: String, required: true, uppercase: true, trim: true },
-  normalizedTransitType: { type: String, required: true }
+  normalizedTransitType: { type: String, required: true, set: normalizeTransitType }
 }, { timestamps: true, collection: "transit_types" });
 
 schema.index(

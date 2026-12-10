@@ -38,12 +38,3 @@ desktop.ini
 uploads
 tmp
 *.bak
-
-# Android (for the APK)
-*.apk
-*.aab
-*.keystore
-*.jks
-android/.gradle
-android/app/build
-android/local.properties

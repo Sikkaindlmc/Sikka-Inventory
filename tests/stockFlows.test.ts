@@ -29,7 +29,10 @@ import type { StackCardData, Tx } from "../src/types";
 import { normalizePlantCode, plantCodeMatchPattern, stackCardDuplicateFields } from "../src/lib/duplicateValidation";
 import type { SessionUser } from "../src/lib/auth";
 import { movementSchema, stackCardMatchesMovementSelection } from "../src/lib/validation";
-import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, normalizeTransitType, TRANSIT_TYPES } from "../src/lib/transitType";
+import {
+  INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isBinToBinTransfer,
+  matchesTransitTypeConfiguration, normalizeTransitType, TRANSIT_TYPES
+} from "../src/lib/transitType";
 import { isProfilePhotoMimeType, isProfilePhotoSizeAllowed, MAX_PROFILE_PHOTO_BYTES } from "../src/lib/profileImage";
 import { openingQuantitySchema } from "../src/lib/openingQuantity";
 
@@ -186,7 +189,7 @@ test("Stack Card ledger rows show BIN transfer endpoints, shortage and physical 
     {
       _id: "out", type: "OUTWARD", qty: 5, balanceQtyDelta: 6, balance: 14, balanceWeight: 0.83,
       weightKg: 170, shortageKg: 80, dateTime: "2026-04-02T10:00:00Z",
-      transitType: "BIN to BIN Move", documentNo: "TO BIN - B02 (5), B03 (2) · PENDING 1", truckNo: "LOSS - 80 KG",
+      transitType: " BIN TO BIN MOVE ", documentNo: "to bin - B02 (5), B03 (2) · PENDING 1", truckNo: "LOSS - 80 KG",
       createdBy: { fullName: "Supervisor" }
     } as Tx,
     {
@@ -197,7 +200,7 @@ test("Stack Card ledger rows show BIN transfer endpoints, shortage and physical 
     } as Tx
   ];
   const displayRows = buildStackCardDisplayRows(rows);
-  assert.equal(displayRows[0].transitType, "BIN to BIN Move");
+  assert.equal(displayRows[0].transitType, " BIN TO BIN MOVE ");
   assert.equal(displayRows[0].documentNo, "TO BIN - B02 (5)\nTO BIN - B03 (2)\nPENDING 1");
   assert.equal(displayRows[0].outward, "5");
   assert.equal(displayRows[0].balance, "14");
@@ -395,7 +398,28 @@ test("Entry Update access is limited to the creator for movement entries", () =>
 });
 
 test("Transit Type duplicate names normalize whitespace and case", () => {
-  assert.equal(normalizeTransitType(" Warehouse   to Plant "), normalizeTransitType("warehouse to plant"));
+  assert.equal(normalizeTransitType(" Warehouse   to Plant "), "WAREHOUSE TO PLANT");
+  assert.equal(normalizeTransitType("warehouse to plant"), normalizeTransitType("WAREHOUSE TO PLANT"));
+  assert.equal(isBinToBinTransfer("  bin to bin MOVE "), true);
+});
+
+test("Transit Type configuration matching trims and ignores case across multiple material IDs", () => {
+  assert.equal(matchesTransitTypeConfiguration({
+    plantCode: " id23 ",
+    materialId: ["material-1", "material-2"],
+    inventoryType: " inward ",
+    transitType: " STO Invoice "
+  }, {
+    plantCode: "ID23",
+    materialIds: ["material-2", "material-3"],
+    inventoryType: "INWARD",
+    transitType: "sto invoice"
+  }), true);
+  assert.equal(matchesTransitTypeConfiguration({
+    plantCode: "ID23", materialId: ["material-1"], inventoryType: "INWARD", transitType: "STO Invoice"
+  }, {
+    plantCode: "ID23", materialIds: ["material-2"], inventoryType: "INWARD", transitType: "STO INVOICE"
+  }), false);
 });
 
 test("Transit Type records group by plant, material and inventory type in creation order", () => {
@@ -431,12 +455,12 @@ test("Transit Type batches add material/type combinations and skip existing case
     { materialId: "material-2", transitType: "Other" }
   ]);
   assert.deepEqual(result.added.map(item => [item.materialCode, item.transitType]), [
-    ["MAT-1", "Warehouse Move"],
-    ["MAT-2", "Customer Return"],
-    ["MAT-2", "Warehouse Move"]
+    ["MAT-1", "WAREHOUSE MOVE"],
+    ["MAT-2", "CUSTOMER RETURN"],
+    ["MAT-2", "WAREHOUSE MOVE"]
   ]);
   assert.deepEqual(result.skipped.map(item => [item.materialCode, item.transitType]), [
-    ["MAT-1", "Customer Return"]
+    ["MAT-1", "CUSTOMER RETURN"]
   ]);
 });
 

@@ -1,26 +1,17 @@
 "use client";
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
 import useSWR from "swr";
-import { Capacitor } from "@capacitor/core";
 import { fetcher } from "@/lib/client";
 import { StackCardData } from "@/types";
 import Loader from "@/components/common/Loader";
 import { useI18n } from "@/i18n";
-import { isAndroidWebView, setNativeZoomEnabled } from "@/lib/nativeDownloads";
 
 const StackCardHtmlPreview = dynamic(() => import("@/components/report/StackCardHtmlPreview"), {
   ssr: false,
   loading: () => <div className="flex min-h-0 flex-1 items-center justify-center"><Loader/></div>
 });
 
-type PaginatedStackCardData = StackCardData & {
-  rowCount: number;
-  openingBalanceBeforePage: number;
-  page: number;
-  pages: number;
-};
-type PreviewData = StackCardData | PaginatedStackCardData | { items: StackCardData[] };
+type PreviewData = StackCardData | { items: StackCardData[] };
 type Props = {
   stackCardId?: string;
   plantCode?: string;
@@ -32,10 +23,7 @@ type Props = {
 
 export default function StackCardPreviewModal({ stackCardId, plantCode, binNo, materialId, purpose, onClose }: Props) {
   const { t } = useI18n();
-  const [page, setPage] = useState(1);
-  const isNative = Capacitor.isNativePlatform() || isAndroidWebView();
   const detailQuery = new URLSearchParams({
-    ...(isNative ? { page: String(page), limit: "20" } : {}),
     ...(purpose ? { purpose } : {})
   });
   const detailQueryString = detailQuery.toString();
@@ -46,23 +34,6 @@ export default function StackCardPreviewModal({ stackCardId, plantCode, binNo, m
       : null;
   const { data, error, isLoading, isValidating, mutate } = useSWR<PreviewData>(key, fetcher, { shouldRetryOnError: false });
   const cards = data ? ("items" in data ? data.items : [data]) : [];
-  const pagination = data && "rowCount" in data
-    ? {
-      page: data.page,
-      pages: data.pages,
-      openingBalanceBeforePage: data.openingBalanceBeforePage,
-      onPageChange: setPage
-    }
-    : undefined;
-  useEffect(() => {
-    if (isNative && data && "rowCount" in data && page > Math.max(1, data.pages)) {
-      setPage(Math.max(1, data.pages));
-    }
-  }, [data, isNative, page]);
-  useEffect(() => {
-    setNativeZoomEnabled(true);
-    return () => setNativeZoomEnabled(false);
-  }, []);
   if (!key) {
     return <div className="stack-card-preview-modal fixed inset-0 z-[70] bg-white pt-[env(safe-area-inset-top)]" role="dialog" aria-modal="true" aria-label={t("Stack Card preview")}>
       <section className="stack-card-preview-frame flex h-[100dvh] flex-col bg-white">
@@ -107,7 +78,6 @@ export default function StackCardPreviewModal({ stackCardId, plantCode, binNo, m
           downloadUrl={stackCardId
             ? `/api/stack-cards/${encodeURIComponent(stackCardId)}/pdf?${new URLSearchParams(purpose ? { purpose } : {}).toString()}`
             : `/api/reports/stack-card/pdf?plantCode=${encodeURIComponent(plantCode || "")}&binNo=${encodeURIComponent(binNo || "")}&materialId=${encodeURIComponent(materialId || "")}`}
-          pagination={pagination}
           onClose={onClose}
         />
       </>}

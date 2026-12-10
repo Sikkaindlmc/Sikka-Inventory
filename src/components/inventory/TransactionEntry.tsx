@@ -8,7 +8,7 @@ import { api, fetcher, fmt } from "@/lib/client";
 import { enumerateBinRanges } from "@/lib/binCode";
 import { useStockOptions } from "@/hooks/useStock";
 import { Material, Plant, StackCard, StockOptions, TransitTypeRecord, User } from "@/types";
-import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, isInternalTransfer } from "@/lib/transitType";
+import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, isInternalTransfer, normalizeTransitType } from "@/lib/transitType";
 import { calculateBinTransfer } from "@/lib/binTransfer";
 import Modal from "@/components/common/Modal";
 import Field, { inputClass, selectClass } from "@/components/common/Field";
@@ -128,7 +128,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   const { data: stockData } = useSWR<{ available: number; availableWeightKg: number }>(stockKey, fetcher);
   const available = stockData?.available || 0;
   const availableWeightKg = stockData?.availableWeightKg || 0;
-  const configuredTransitType = transitTypes.some(option => option.transitType === values.transitType);
+  const configuredTransitType = transitTypes.some(option => normalizeTransitType(option.transitType) === normalizeTransitType(values.transitType));
   const binTransfer = type !== "OPENING" && isBinToBinTransfer(values.transitType);
   const destinationCardsKey = type === "OUTWARD" && binTransfer && selectedCard
     ? `/api/bin-transfers?view=destinations&plantCode=${encodeURIComponent(values.plantCode)}&sourceStackCardId=${encodeURIComponent(selectedCard._id)}`
@@ -213,7 +213,10 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
       return;
     }
     if (type !== "OPENING") {
-      if (!configuredTransitType) { toast.error(t("Select a Transit Type configured for this plant, material and inventory type.")); return; }
+      if (!configuredTransitType) {
+        toast.error(`Transit Type "${values.transitType.trim().toUpperCase()}" is not configured for Plant ${values.plantCode}, Material ${transactionMaterial?.materialCode || values.materialId}, Inventory Type ${type}.`);
+        return;
+      }
       const quantity = Number(values.qty);
       if (!Number.isFinite(quantity) || quantity <= 0) {
         toast.error(t(type === "INWARD" ? INVALID_INWARD_QUANTITY : INVALID_OUTWARD_QUANTITY));

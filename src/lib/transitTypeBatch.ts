@@ -37,11 +37,13 @@ export function partitionTransitTypeBatch(
 
   for (const material of materials) {
     for (const transitType of transitTypes) {
+      const canonicalTransitType = transitType.transitType.trim().toUpperCase();
       const combination = {
         materialId: material.id,
         materialCode: material.materialCode,
         materialName: material.materialName,
-        ...transitType
+        transitType: canonicalTransitType,
+        normalizedTransitType: normalizeTransitType(canonicalTransitType)
       };
       const key = JSON.stringify([material.id, transitType.normalizedTransitType]);
       if (existing.has(key)) skipped.push(combination);

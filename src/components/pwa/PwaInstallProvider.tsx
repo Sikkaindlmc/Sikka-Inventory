@@ -1,7 +1,6 @@
 "use client";
 
 import { createContext, ReactNode, useContext, useEffect, useState } from "react";
-import { Capacitor } from "@capacitor/core";
 import { Check, Download, Share2, X } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
@@ -42,7 +41,7 @@ export default function PwaInstallProvider({ children }: { children: ReactNode }
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    setInstalled(isStandalone() || Capacitor.isNativePlatform());
+    setInstalled(isStandalone());
 
     const userAgent = navigator.userAgent;
     const isAndroidChrome = /android/i.test(userAgent) && /chrome/i.test(userAgent) && !/(edg|opr|brave)/i.test(userAgent);

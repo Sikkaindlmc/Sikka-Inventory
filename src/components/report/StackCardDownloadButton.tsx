@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { downloadFileFromUrl } from "@/lib/nativeDownloads";
+import { downloadFileFromUrl } from "@/lib/webDownloads";
 import { stackCardFileName } from "@/lib/stackCardFileName";
 
 type Props = { plantCode: string; binNo: string; materialId: string; disabled?: boolean };

@@ -3,11 +3,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { apiError, allowedPlantFilter, requireUser } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
-import { BinRange, Material, StackCard, Transaction, TransactionAudit, TransitTypeEntry } from "@/lib/models";
+import { BinRange, Material, StackCard, Transaction, TransactionAudit } from "@/lib/models";
 import { movementSchema, stackCardMatchesMovementSelection } from "@/lib/validation";
 import { checkOutwardTimeline, checkOutwardWeightTimeline, movementSign, movementWeightKg } from "@/lib/stockCalc";
 import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
-import { INVALID_OUTWARD_QUANTITY, isBinToBinTransfer } from "@/lib/transitType";
+import { INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, normalizeTransitType } from "@/lib/transitType";
+import { findConfiguredTransitType, transitTypeConfigurationError } from "@/lib/transitTypeConfiguration";
 import { materialPlantFilter } from "@/lib/materialPlants";
 import { withApiResponse } from "@/lib/apiResponse";
 import { associatedTransactionFilter } from "@/lib/transactionDeletion";
@@ -127,7 +128,7 @@ async function postHandler(request: Request) {
           const sameBaseRequest = String(existing.stackCardId) === String(stackCard._id) &&
             existing.type === input.type && existing.plantCode === plantCode &&
             String(existing.createdBy?.userId || "") === user.id &&
-            existing.qty === input.qty && existing.transitType === input.transitType &&
+            existing.qty === input.qty && normalizeTransitType(existing.transitType || "") === normalizeTransitType(input.transitType) &&
             existing.dateTime.getTime() === input.dateTime.getTime();
           const sameTransferRequest = binTransfer && input.type === "OUTWARD" &&
             (existing.shortageKg || 0) === input.shortageKg &&
@@ -155,13 +156,15 @@ async function postHandler(request: Request) {
         let destinationCards: mongoose.HydratedDocument<StackCardRecord>[] = [];
         if (transferAccounting) {
           const [inboundTransitType, destinationRanges] = await Promise.all([
-            TransitTypeEntry.exists({
-              plantCode, materialId: material._id, inventoryType: "INWARD", transitType: input.transitType
-            }).session(session),
+            findConfiguredTransitType({
+              plantCode, materialIds: [material._id], inventoryType: "INWARD", transitType: input.transitType, session
+            }),
             BinRange.find({ plantCode, active: true })
               .select("plantCode prefix fromSequence toSequence").session(session).lean()
           ]);
-          if (!inboundTransitType) throw new Error("BIN to BIN Move is not configured for Inward for this material.");
+          if (!inboundTransitType) {
+            throw transitTypeConfigurationError(plantCode, material.materialCode, "INWARD", "BIN to BIN Move");
+          }
           const candidates = await StackCard.find({
             plantCode,
             materialId: material._id,
@@ -189,10 +192,10 @@ async function postHandler(request: Request) {
             }
           }
         }
-        const transitType = await TransitTypeEntry.exists({
-          plantCode, materialId: material._id, inventoryType: input.type, transitType: input.transitType
-        }).session(session);
-        if (!transitType) throw new Error("Choose a Transit Type configured for this plant, material and inventory type.");
+        const transitType = await findConfiguredTransitType({
+          plantCode, materialIds: [material._id], inventoryType: input.type, transitType: input.transitType, session
+        });
+        if (!transitType) throw transitTypeConfigurationError(plantCode, material.materialCode, input.type, input.transitType);
         const base = {
           stackCardId: stackCard._id, plantCode, binPrefix: stackCard.binPrefix,
           binSequence: stackCard.binSequence, materialId: material._id, category: stackCard.category

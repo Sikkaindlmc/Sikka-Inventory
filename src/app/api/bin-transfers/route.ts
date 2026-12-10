@@ -3,9 +3,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { allowedPlantFilter, apiError, requireUser } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
-import { BinRange, StackCard, Transaction, TransactionAudit, TransitTypeEntry } from "@/lib/models";
+import { BinRange, Material, StackCard, Transaction, TransactionAudit } from "@/lib/models";
 import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
 import { isBinToBinTransfer } from "@/lib/transitType";
+import { findConfiguredTransitType, transitTypeConfigurationError } from "@/lib/transitTypeConfiguration";
 import { transferDocumentLabel } from "@/lib/binTransfer";
 import { withApiResponse } from "@/lib/apiResponse";
 
@@ -71,7 +72,6 @@ async function getHandler(request: Request) {
       ...plantFilter,
       plantCode,
       type: "OUTWARD",
-      transitType: "BIN to BIN Move",
       isDeleted: { $ne: true },
       transferOutwardId: { $exists: true }
     };
@@ -86,7 +86,8 @@ async function getHandler(request: Request) {
       }
       if (category) filter.category = category;
     }
-    const outwards = await Transaction.find(filter).sort({ dateTime: 1, _id: 1 }).lean();
+    const outwards = (await Transaction.find(filter).sort({ dateTime: 1, _id: 1 }).lean())
+      .filter(transaction => isBinToBinTransfer(transaction.transitType || ""));
     const outwardIds = outwards.map(transaction => transaction._id);
     const inwards = outwardIds.length
       ? await Transaction.find({
@@ -166,15 +167,20 @@ async function postHandler(request: Request) {
           throw new Error("Choose a destination Stack Card for the transfer's plant and material.");
         }
         if (destination._id.equals(outward.stackCardId)) throw new Error("The source BIN cannot be its own destination.");
-        const [ranges, inwardTransit] = await Promise.all([
+        const [ranges, inwardTransit, material] = await Promise.all([
           BinRange.find({ plantCode: outward.plantCode, active: true }).select("plantCode prefix fromSequence toSequence").session(session).lean(),
-          TransitTypeEntry.exists({
-            plantCode: outward.plantCode, materialId: outward.materialId,
-            inventoryType: "INWARD", transitType: "BIN to BIN Move"
-          }).session(session)
+          findConfiguredTransitType({
+            plantCode: outward.plantCode, materialIds: [outward.materialId],
+            inventoryType: "INWARD", transitType: "BIN to BIN Move", session
+          }),
+          Material.findById(outward.materialId).select("materialCode").session(session).lean()
         ]);
         if (!isActiveBin(destination, ranges)) throw new Error(`Destination BIN ${destination.binNo} is not active for this plant.`);
-        if (!inwardTransit) throw new Error("BIN to BIN Move is not configured for Inward for this material.");
+        if (!inwardTransit) {
+          throw transitTypeConfigurationError(
+            outward.plantCode, material?.materialCode || String(outward.materialId), "INWARD", "BIN to BIN Move"
+          );
+        }
 
         const existingInwards = await Transaction.find({
           transferOutwardId: outward._id,

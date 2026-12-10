@@ -60,6 +60,7 @@ function masterRecord(record: { _id: unknown; plantCode: string; materialId: unk
   return {
     ...record,
     _id: String(record._id),
+    transitType: record.transitType.trim().toUpperCase(),
     materialId: populated
       ? { ...material, _id: String(material._id) }
       : String(material)
@@ -97,6 +98,16 @@ async function getHandler(request: Request) {
       if (!material || !(await Plant.exists({ plantCode, active: true }))) {
         return NextResponse.json({ items: [] });
       }
+      const records = await TransitTypeEntry.find({
+        materialId: material._id,
+        $expr: {
+          $and: [
+            { $eq: [{ $toUpper: { $trim: { input: { $ifNull: ["$plantCode", ""] } } } }, plantCode] },
+            { $eq: [{ $toUpper: { $trim: { input: { $ifNull: ["$inventoryType", ""] } } } }, inventoryType] }
+          ]
+        }
+      }).sort({ transitType: 1 }).lean();
+      return NextResponse.json({ items: records.map(record => masterRecord(record)) });
     } else {
       const page = z.coerce.number().int().min(1).parse(url.searchParams.get("page") || "1");
       const limit = z.coerce.number().int().min(1).max(100).parse(url.searchParams.get("limit") || "50");
@@ -116,13 +127,11 @@ async function getHandler(request: Request) {
       });
     }
 
-    const records = await TransitTypeEntry.find(filter).sort({ transitType: 1 }).lean();
-    return NextResponse.json({ items: records.map(record => masterRecord(record)) });
   } catch (error) { return apiError(error); }
 }
 
 function prepareRecords(fields: z.infer<typeof sharedFieldsSchema>, names: string[]) {
-  const transitTypes = names.map(name => name.trim()).filter(Boolean);
+  const transitTypes = names.map(name => name.trim().toUpperCase()).filter(Boolean);
   if (!transitTypes.length) throw new Error("Enter at least one Transit Type.");
   const normalizedNames = transitTypes.map(normalizeTransitType);
   if (new Set(normalizedNames).size !== normalizedNames.length) {
@@ -182,14 +191,20 @@ async function ensureNoSavedDuplicates(
   excludeIds: string[] = []
 ) {
   for (const record of records) {
-    const duplicate = await TransitTypeEntry.exists({
-      plantCode: record.plantCode,
+    const savedRecords = await TransitTypeEntry.find({
       materialId: record.materialId,
       inventoryType: record.inventoryType,
-      normalizedTransitType: record.normalizedTransitType,
+      $expr: {
+        $eq: [
+          { $toUpper: { $trim: { input: { $ifNull: ["$plantCode", ""] } } } },
+          record.plantCode
+        ]
+      },
       ...(excludeIds.length ? { _id: { $nin: excludeIds } } : {})
-    }).session(session);
-    if (duplicate) throw new Error("Already exists");
+    }).select("transitType").session(session).lean();
+    if (savedRecords.some(saved => normalizeTransitType(saved.transitType) === record.normalizedTransitType)) {
+      throw new Error("Already exists");
+    }
   }
 }
 
@@ -215,7 +230,7 @@ async function createRecords(fields: z.infer<typeof sharedFieldsSchema>, names: 
 }
 
 async function createRecordsForMaterials(input: z.infer<typeof multiCreateBatchSchema>) {
-  const names = input.transitTypes.map(name => name.trim()).filter(Boolean);
+  const names = input.transitTypes.map(name => name.trim().toUpperCase()).filter(Boolean);
   if (!names.length) throw new Error("Enter at least one Transit Type.");
   const normalizedNames = names.map(normalizeTransitType);
   if (new Set(normalizedNames).size !== normalizedNames.length) {
@@ -305,7 +320,7 @@ async function updateGroup(input: z.infer<typeof groupEditSchema>) {
   if (input.additionalMaterialIds.some(id => id.toLowerCase() === input.data.materialId.toLowerCase())) {
     throw new Error("The original material cannot be added twice.");
   }
-  const entries = input.transitTypes.map(entry => ({ ...entry, transitType: entry.transitType.trim() }));
+  const entries = input.transitTypes.map(entry => ({ ...entry, transitType: entry.transitType.trim().toUpperCase() }));
   const finalEntries = entries.filter(entry => entry.transitType);
   if (!finalEntries.length) throw new Error("Keep at least one Transit Type. Use Delete to remove the entire group.");
   if (finalEntries.some(entry => entry.id && !ids.includes(entry.id))) {

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { api, fetcher } from "@/lib/client";
 import { convertQuantity } from "@/lib/weightCalc";
 import { Material, Plant, StockOptions, TransitTypeRecord, Tx } from "@/types";
-import { isInternalTransfer } from "@/lib/transitType";
+import { isInternalTransfer, normalizeTransitType } from "@/lib/transitType";
 import { isMaterialAssignedToPlant } from "@/lib/materialPlants";
 import Modal from "@/components/common/Modal";
 import Field, { inputClass, selectClass } from "@/components/common/Field";
@@ -58,7 +58,7 @@ export default function TransactionEditModal({ transaction, options, onClose, on
   const configuredTransitTypes = transitTypeData?.items || [];
   const transitTypes = [
     ...configuredTransitTypes.map(item => ({ _id: item._id, transitType: item.transitType })),
-    ...(transaction.transitType && !configuredTransitTypes.some(item => item.transitType === transaction.transitType)
+    ...(transaction.transitType && !configuredTransitTypes.some(item => normalizeTransitType(item.transitType) === normalizeTransitType(transaction.transitType || ""))
       ? [{ _id: `legacy-${transaction._id}`, transitType: transaction.transitType }]
       : [])
   ];
@@ -95,7 +95,7 @@ export default function TransactionEditModal({ transaction, options, onClose, on
       if (dateTime.getTime() !== new Date(transaction.dateTime).getTime()) payload.dateTime = dateTime.toISOString();
       if (quantityChanged) payload.qty = Number(values.qty);
       if (isTransferOutward && Number(values.shortageKg) !== Number(transaction.shortageKg || 0)) payload.shortageKg = Number(values.shortageKg);
-      if (values.transitType && values.transitType !== transaction.transitType) payload.transitType = values.transitType;
+      if (values.transitType && normalizeTransitType(values.transitType) !== normalizeTransitType(transaction.transitType || "")) payload.transitType = values.transitType;
       if (values.truckNo !== (transaction.truckNo || "")) payload.truckNo = values.truckNo;
       if (values.documentNo !== (transaction.documentNo || "")) payload.documentNo = values.documentNo;
       if (!Object.keys(payload).length) {
@@ -119,11 +119,11 @@ export default function TransactionEditModal({ transaction, options, onClose, on
       <Field label="Date and time" required><input required type="datetime-local" value={values.dateTime} onChange={event => setValues({ ...values, dateTime: event.target.value })} className={inputClass}/></Field>
       <Field label={`${t(transaction.type === "OPENING" ? "Opening" : transaction.type)} ${t("Qty")}${selectedMaterial ? ` (${selectedMaterial.qtyType})` : ""}`} required><input required min="0.001" step="any" type="number" value={quantityChanged ? values.qty : String(conversion.quantity)} onChange={event => { setQuantityChanged(true); setValues({ ...values, qty: event.target.value }); }} className={inputClass}/></Field>
       {isTransferOutward && <Field label="Shortage KG"><input type="number" min="0" step="any" value={values.shortageKg} onChange={event => setValues({ ...values, shortageKg: event.target.value })} className={inputClass}/><p className="mt-1 text-[10px] text-slate-500">{t("This transfer cannot be edited after destination Inward entries have been assigned.")}</p></Field>}
-      {transaction.type !== "OPENING" && <Field label="Transit Type" required><select required disabled={isTransfer} value={values.transitType} onChange={event => {
+      {transaction.type !== "OPENING" && <Field label="Transit Type" required><select required disabled={isTransfer} value={normalizeTransitType(values.transitType)} onChange={event => {
         const transitType = event.target.value;
         const clearVehicle = transitType && isInternalTransfer(transitType);
         setValues({ ...values, transitType, ...(clearVehicle ? { truckNo: "", documentNo: "" } : {}) });
-      }} className={selectClass}><option value="">{transitTypesLoading ? t("Loading…") : t("Select transit type")}</option>{transitTypes.map(option => <option key={option._id} value={option.transitType}>{option.transitType}</option>)}</select>
+      }} className={selectClass}><option value="">{transitTypesLoading ? t("Loading…") : t("Select transit type")}</option>{transitTypes.map(option => <option key={option._id} value={normalizeTransitType(option.transitType)}>{option.transitType.toUpperCase()}</option>)}</select>
         {transitTypeError && <p role="alert" className="mt-1 text-xs text-red-600">{transitTypeError.message}</p>}
         {!transitTypesLoading && !transitTypeError && !configuredTransitTypes.length && <p role="status" className="mt-1 text-xs text-amber-700">{t("No Transit Type found. Add it in Data Master")}</p>}
       </Field>}

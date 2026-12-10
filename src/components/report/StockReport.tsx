@@ -14,7 +14,7 @@ import Loader from "@/components/common/Loader";
 import EmptyState from "@/components/common/EmptyState";
 import { isMaterialAssignedToPlant } from "@/lib/materialPlants";
 import { useI18n } from "@/i18n";
-import { notifyNativeDownload, printCurrentPage, saveDownload } from "@/lib/nativeDownloads";
+import { notifyDownload, printCurrentPage, saveDownload } from "@/lib/webDownloads";
 import { toast } from "sonner";
 type Options = { plants: Plant[]; bins: BinRange[]; materials: Material[] };
 async function exportCSV(date: string, data: StockReportData) {
@@ -22,7 +22,7 @@ async function exportCSV(date: string, data: StockReportData) {
   const content = rows.map(row => row.map(value => `"${String(value ?? "").replaceAll('"', '""')}"`).join(",")).join("\r\n");
   try {
     const saved = await saveDownload(new Blob(["\ufeff" + content], { type: "text/csv;charset=utf-8;" }), `sikka-stock-report-${date}.csv`, "text/csv");
-    notifyNativeDownload(saved, "Stock report");
+    notifyDownload(saved, "Stock report");
   } catch (error) {
     toast.error(error instanceof Error ? error.message : "Report download failed. Please try again.");
   }

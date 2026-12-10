@@ -44,14 +44,14 @@ Collections: users, plants, materials, binranges, qtytypes, categories, transact
 
 ### Uppercase legacy text
 
-Text typed into application fields is uppercased as it is entered (including pasted text); search, username/login ID, email, password, URL, fixed dropdown choices and User Management names are excluded. API validation and MongoDB model setters also uppercase persisted user-entered text, except User Management names and user-name audit fields, which retain the entered case. Before migrating existing records, review a dry run:
+Text typed into application fields is uppercased as it is entered (including pasted text); search, username/login ID, email, password, URL, fixed dropdown choices and User Management names are excluded. API validation and MongoDB model setters also uppercase persisted user-entered text, except User Management names and user-name audit fields, which retain the entered case. Transit Type matching ignores case and surrounding whitespace, while new Transit Type master records and movement history are stored uppercase. The migration below covers existing Transit Type master rows, transactions and audit history. Before migrating existing records, review a dry run:
 
 ```sh
 npm run text:migrate-uppercase -- --dry-run
 npm run text:migrate-uppercase -- --apply
 ```
 
-`--apply` first copies each affected collection to a timestamped `*_uppercase_backup_*` collection, then updates records. The migration stops without writing if uppercase conversion would violate a unique index; resolve the listed collisions and run the dry run again. Review any reported duplicate transaction groups before proceeding. Keep the backup collections until the migration is verified. The same web UI handler runs in the browser, installed PWA and Capacitor Android WebView.
+`--apply` first copies each affected collection to a timestamped `*_uppercase_backup_*` collection, then updates records. The migration stops without writing if uppercase conversion would violate a unique index; resolve the listed collisions and run the dry run again. Review any reported duplicate transaction groups before proceeding. Keep the backup collections until the migration is verified. The same web UI handler runs in the browser and installed PWA.
 
 ## Vercel deployment
 
@@ -81,55 +81,7 @@ Chrome/Edge show an **Install Sikka Inventory** prompt when the browser supports
 
 The service worker serves navigations from the network and uses stale-while-revalidate only for static assets. It never caches authenticated API data. When the browser is offline, navigation shows the Retry page and the app displays an Offline banner. The app-version endpoint is checked on open and every 30 minutes; deployments identified by Vercel commit SHA offer **New version available - Refresh**. Updates to the website do not require reinstalling.
 
-Stack Card PDFs are fully rendered into a server-side Buffer and delivered as authenticated file downloads, avoiding partial PDF streams. The Node.js PDF routes trace PDFKit's standard-font modules and the custom handwriting font. Desktop browsers and PWAs fetch and validate the PDF response before saving a Blob; Android native builds use DownloadManager to stream directly to Downloads. On iPhone/iPad, PDF files are sent to the system share sheet, where the user can choose Save to Files, Print, Mail, or another app. PWA storage permissions are controlled by each browser/OS; a website cannot retain permanent storage permission.
-
-## Android app (Capacitor)
-
-The Android wrapper uses package ID `com.sikka.inventory`, Capacitor 8, Android 7.0+ (min SDK 24), and targets API 36 (Android 16). Capacitor 9 requires API 26, so version 8 is the newest line that keeps Android 7 support. The Android Gradle Plugin and wrapper use the Capacitor 8 migration versions (8.13.0 / 8.14.3). The app opens `https://inventory.sikkaind.com` directly, so web deployments update the installed app automatically; native changes (permissions, download handling, or minimum supported app version) require a new APK/AAB. `MIN_REQUIRED_APK_VERSION_CODE` and `APK_DOWNLOAD_URL` can enforce and link to a native update; leave the minimum at `1` unless a new APK is required.
-
-Stack Card preview is rendered as responsive HTML (not an embedded PDF viewer). In the Android Capacitor app, Inventory fetches 20 cards and 20 ledger rows at a time to limit WebView memory use; browser behavior remains unchanged. PDF export still uses the complete server-side ledger and shared row calculations. Authenticated Stack Card PDF routes return an attachment and are excluded from service-worker handling. Capacitor downloads HTTPS PDFs directly with Android DownloadManager, preserving WebView cookies and streaming to Downloads without a JavaScript Blob/base64 transfer. The app confirms completion and offers an Open action. Android 7–9 requests WRITE_EXTERNAL_STORAGE only when needed; Android 10+ uses DownloadManager without storage permission. Browser PWAs use direct attachment downloads; iPhone/iPad shares the PDF file to the system share sheet, with an in-app PDF viewer fallback. New-window requests are blocked safely in the Android WebView.
-
-Build and install an unsigned-for-release debug APK for device testing:
-
-```powershell
-npx cap sync android
-.\android\gradlew.bat -p .\android assembleDebug
-& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r android\app\build\outputs\apk\debug\app-debug.apk
-```
-
-WebView debugging is enabled in debug builds only. With USB debugging enabled, open `chrome://inspect/#devices` in desktop Chrome to inspect the app WebView. Native logs can be filtered with:
-
-```powershell
-& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" logcat -s SikkaInventory SikkaDownloads chromium
-```
-
-To create a release signing key once, run this from the repository root and follow the hidden password prompts:
-
-```powershell
-keytool -genkeypair -v -keystore android\app\sikka-release.jks -alias sikka-release -keyalg RSA -keysize 4096 -validity 10000
-```
-
-Back up the `.jks` file and both passwords in separate secure locations. They are required for every future update and must never be committed or sent in chat. `.jks`, `.keystore`, `.apk` and `.aab` files are ignored by Git.
-
-To build the signed release APK and Play Store AAB, run:
-
-```powershell
-npx cap sync android
-.\scripts\build-android-release.ps1
-```
-
-The script asks for the keystore path, alias and passwords without echoing the passwords or saving them in the project. Outputs:
-
-- `android\app\build\outputs\apk\release\app-release.apk`
-- `android\app\build\outputs\bundle\release\app-release.aab`
-
-Install on a connected Android phone with USB debugging enabled:
-
-```powershell
-& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r android\app\build\outputs\apk\release\app-release.apk
-```
-
-To share it, send `app-release.apk` as a **document** in WhatsApp. For every new APK, increase `versionCode` in `android\app\build.gradle`; publish the APK at the configured download URL and raise `MIN_REQUIRED_APK_VERSION_CODE` on Vercel only when the old native app must be blocked. Web UI and API changes do not need an APK rebuild.
+Stack Card PDFs are fully rendered into a server-side Buffer and delivered as authenticated file downloads, avoiding partial PDF streams. The Node.js PDF routes trace PDFKit's standard-font modules and the custom handwriting font. Desktop browsers and installed PWAs fetch and validate the PDF response before saving a Blob. On iPhone/iPad, PDF files are sent to the system share sheet, where the user can choose Save to Files, Print, Mail, or another app. PWA storage permissions are controlled by each browser/OS; a website cannot retain permanent storage permission.
 
 ## Validation and tests
 

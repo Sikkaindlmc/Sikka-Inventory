@@ -1,4 +1,5 @@
 import type { Tx } from "@/types";
+import { isBinToBinTransfer } from "@/lib/transitType";
 
 export const STACK_CARD_COLUMNS = [
   { title: "Date", width: "9%" },
@@ -41,13 +42,13 @@ export function formatStackCardWeightMT(value: number) {
 
 function formatStackCardDocumentNo(tx: Tx) {
   const documentNo = tx.documentNo || "";
-  if (tx.transitType !== "BIN to BIN Move") return documentNo;
+  if (!isBinToBinTransfer(tx.transitType || "")) return documentNo;
 
   if (tx.type === "INWARD" && documentNo && !/\(\s*[\d,.]+\s*\)\s*$/.test(documentNo)) {
     return `${documentNo} (${formatStackCardQty(tx.qty)})`;
   }
 
-  if (tx.type !== "OUTWARD" || !documentNo.startsWith("TO BIN - ")) return documentNo;
+  if (tx.type !== "OUTWARD" || !/^TO BIN - /i.test(documentNo)) return documentNo;
   const body = documentNo.slice("TO BIN - ".length);
   const pendingMatch = body.match(/\s*·\s*PENDING\s+(.+)$/i);
   const destinationText = pendingMatch ? body.slice(0, pendingMatch.index).trim() : body;

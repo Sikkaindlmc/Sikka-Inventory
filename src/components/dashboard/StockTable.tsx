@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { DashboardRow } from "@/types";
 import { fetcher, fmt } from "@/lib/client";
 import { createExcelWorkbook } from "@/lib/excel";
-import { notifyNativeDownload, saveDownload } from "@/lib/nativeDownloads";
+import { notifyDownload, saveDownload } from "@/lib/webDownloads";
 import Panel from "@/components/common/Panel";
 import EmptyState from "@/components/common/EmptyState";
 import Loader from "@/components/common/Loader";
@@ -72,7 +72,7 @@ export default function StockTable({
         `sikka-stock-report-${date}.xls`,
         "application/vnd.ms-excel"
       );
-      notifyNativeDownload(file, t("Stock Report"));
+      notifyDownload(file, t("Stock Report"));
     } catch (exportError) {
       toast.error(exportError instanceof Error ? exportError.message : t("Could not export the Stock Report."));
     } finally {

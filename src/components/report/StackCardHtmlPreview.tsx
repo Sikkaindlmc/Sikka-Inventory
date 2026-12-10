@@ -1,25 +1,18 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { Capacitor } from "@capacitor/core";
-import { ChevronLeft, ChevronRight, Download, Printer } from "lucide-react";
+import { Download, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { formatStackCardPageSerial, parseStackCardPageRange, splitStackCardRows, stackCardPageCount, STACK_CARD_ROWS_PER_PAGE } from "@/lib/stackCardLayout";
 import { buildStackCardDisplayRows, STACK_CARD_COLUMNS } from "@/lib/stackCardDisplayRows";
 import { stackCardFileName } from "@/lib/stackCardFileName";
-import { downloadFileFromUrl, isAndroidWebView, usesWebShareForFiles } from "@/lib/nativeDownloads";
+import { downloadFileFromUrl, usesWebShareForFiles } from "@/lib/webDownloads";
 import { StackCardData } from "@/types";
 import { useI18n } from "@/i18n";
 
 type Props = {
   data: StackCardData[];
   downloadUrl: string;
-  pagination?: {
-    page: number;
-    pages: number;
-    openingBalanceBeforePage: number;
-    onPageChange: (page: number) => void;
-  };
   onClose: () => void;
 };
 
@@ -30,7 +23,7 @@ function MetaCell({ label, value, className = "" }: { label?: string; value: Rea
   </div>;
 }
 
-export default function StackCardHtmlPreview({ data, downloadUrl, pagination, onClose }: Props) {
+export default function StackCardHtmlPreview({ data, downloadUrl, onClose }: Props) {
   const { t } = useI18n();
   const [downloading, setDownloading] = useState(false);
   const [optionsAction, setOptionsAction] = useState<"download" | "print" | null>(null);
@@ -44,13 +37,10 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
   const originalTitleRef = useRef<string | null>(null);
 
   const pages = data.flatMap(card => {
-    const rows = buildStackCardDisplayRows(card.rows, pagination?.openingBalanceBeforePage ?? 0);
+    const rows = buildStackCardDisplayRows(card.rows);
     return splitStackCardRows(rows, STACK_CARD_ROWS_PER_PAGE).map(pageRows => ({ card, pageRows }));
   });
-  const totalPages = pagination?.pages ?? stackCardPageCount(data.map(card =>
-    buildStackCardDisplayRows(card.rows, pagination?.openingBalanceBeforePage ?? 0).length
-  ));
-  const activePage = pagination?.page ?? currentPage;
+  const totalPages = stackCardPageCount(data.map(card => buildStackCardDisplayRows(card.rows).length));
   const lastPrintPage = printPageSelection?.[printPageSelection.length - 1] ?? totalPages;
 
   useEffect(() => {
@@ -77,7 +67,7 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
 
   function selectedPages() {
     if (pageChoice === "all") return Array.from({ length: totalPages }, (_, index) => index + 1);
-    if (pageChoice === "current") return [activePage];
+    if (pageChoice === "current") return [currentPage];
     return parseStackCardPageRange(pageRange, totalPages);
   }
 
@@ -95,7 +85,6 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
   }
 
   function updateCurrentPage() {
-    if (pagination) return;
     const container = previewScrollRef.current;
     if (!container) return;
     const containerTop = container.getBoundingClientRect().top + 8;
@@ -110,9 +99,6 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
     try {
       const saved = await downloadFileFromUrl(urlForPages(selected), getFileName(), "application/pdf");
       if (saved.fallbackUrl) {
-        if (isAndroidWebView()) {
-          throw new Error("PDF files cannot be previewed inside the Android app.");
-        }
         const viewerUrl = new URL(saved.fallbackUrl, window.location.href);
         viewerUrl.searchParams.set("inline", "1");
         setPdfFallbackUrl(`${viewerUrl.pathname}${viewerUrl.search}`);
@@ -131,10 +117,6 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
 
   async function printOrDownload(selected: number[]) {
     const fileName = getFileName();
-    if (Capacitor.isNativePlatform()) {
-      void downloadPdf(selected);
-      return;
-    }
     if (usesWebShareForFiles()) {
       void downloadPdf(selected);
       return;
@@ -183,11 +165,6 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
         <p className="mt-1 truncate text-[10px] text-slate-500">{data.map(card => `${card.stackCard.plantCode.toUpperCase()} · ${card.stackCard.binNo.toUpperCase()}`).join(" | ")}</p>
       </div>
       <div className="flex shrink-0 gap-2">
-        {pagination && pagination.pages > 1 && <>
-          <button type="button" aria-label={t("Previous page")} disabled={pagination.page <= 1} onClick={() => pagination.onPageChange(pagination.page - 1)} className="grid min-h-11 w-11 place-items-center rounded-lg border border-line disabled:opacity-40"><ChevronLeft size={17}/></button>
-          <span className="flex items-center text-xs text-slate-500">{t("Page {page} of {pages}", { page: pagination.page, pages: pagination.pages })}</span>
-          <button type="button" aria-label={t("Next page")} disabled={pagination.page >= pagination.pages} onClick={() => pagination.onPageChange(pagination.page + 1)} className="grid min-h-11 w-11 place-items-center rounded-lg border border-line disabled:opacity-40"><ChevronRight size={17}/></button>
-        </>}
         <button type="button" onClick={onClose} className="min-h-11 rounded-lg border border-line px-3 text-xs font-semibold">{t("Close")}</button>
         <button type="button" disabled={downloading} onClick={() => showOptions("download")} className="flex min-h-11 items-center gap-1.5 rounded-lg bg-forest px-3 text-xs font-semibold text-white disabled:opacity-60">
           <Download size={15}/>{downloading ? t("Preparing PDF…") : t("Download PDF")}
@@ -200,9 +177,9 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
     <div ref={previewScrollRef} onScroll={updateCurrentPage} className="stack-card-preview-scroll" aria-label={t("Stack Card preview pages")}>
       {pages.map(({ card, pageRows }, pageIndex) => <article
         className="stack-card-sheet"
-        data-print-hidden={printPageSelection && !printPageSelection.includes(pagination?.page ?? pageIndex + 1) ? "true" : undefined}
-        data-print-last={lastPrintPage === (pagination?.page ?? pageIndex + 1) ? "true" : undefined}
-        key={`${card.stackCard._id}-${pagination?.page ?? pageIndex}`}
+        data-print-hidden={printPageSelection && !printPageSelection.includes(pageIndex + 1) ? "true" : undefined}
+        data-print-last={lastPrintPage === pageIndex + 1 ? "true" : undefined}
+        key={`${card.stackCard._id}-${pageIndex}`}
       >
           <div className="stack-card-meta-grid stack-card-meta-first">
             <MetaCell value={<div className="flex items-center justify-center gap-1"><img src={card.plant.companyLogo || "/logo.jpg"} alt="" className="h-4 w-4 object-contain"/><span className="font-bold underline">Stack Card</span></div>} className="stack-card-meta-company"/>
@@ -250,7 +227,7 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
           </table>
           <footer className="stack-card-preview-footer">
             <span>This Stack Card digitally generated consider as Original</span>
-            <span>{formatStackCardPageSerial(pagination?.page ?? pageIndex + 1, totalPages)}</span>
+            <span>{formatStackCardPageSerial(pageIndex + 1, totalPages)}</span>
           </footer>
         </article>)}
     </div>
@@ -262,7 +239,7 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
           <fieldset className="mt-4 grid gap-3 text-sm">
             <legend className="sr-only">Pages to {optionsAction}</legend>
             <label className="flex items-center gap-2"><input type="radio" name="stack-card-pages" checked={pageChoice === "all"} onChange={() => { setPageChoice("all"); setRangeError(""); }}/>All</label>
-            <label className="flex items-center gap-2"><input type="radio" name="stack-card-pages" checked={pageChoice === "current"} onChange={() => { setPageChoice("current"); setRangeError(""); }}/>Current page ({activePage})</label>
+            <label className="flex items-center gap-2"><input type="radio" name="stack-card-pages" checked={pageChoice === "current"} onChange={() => { setPageChoice("current"); setRangeError(""); }}/>Current page ({currentPage})</label>
             <label className="flex items-center gap-2"><input type="radio" name="stack-card-pages" checked={pageChoice === "custom"} onChange={() => { setPageChoice("custom"); setRangeError(""); }}/>Custom range</label>
           </fieldset>
           <input

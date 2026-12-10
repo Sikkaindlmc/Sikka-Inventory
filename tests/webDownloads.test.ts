@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fetchDownloadBlob } from "../src/lib/nativeDownloads";
+import { fetchDownloadBlob } from "../src/lib/webDownloads";
 
 test("validates a fetched PDF before returning it for download", async () => {
   const originalFetch = globalThis.fetch;

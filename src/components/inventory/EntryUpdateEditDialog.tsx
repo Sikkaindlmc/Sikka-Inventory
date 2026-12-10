@@ -3,7 +3,7 @@ import { FormEvent, useState } from "react";
 import useSWR from "swr";
 import { toast } from "sonner";
 import { api, fetcher } from "@/lib/client";
-import { isInternalTransfer } from "@/lib/transitType";
+import { isInternalTransfer, normalizeTransitType } from "@/lib/transitType";
 import { Material, TransitTypeRecord, Tx } from "@/types";
 import Modal from "@/components/common/Modal";
 import Field, { inputClass, selectClass } from "@/components/common/Field";
@@ -45,7 +45,7 @@ export default function EntryUpdateEditDialog({
   const configuredTransitTypes = transitTypeData?.items || [];
   const transitTypes = [
     ...configuredTransitTypes,
-    ...(values.transitType && !configuredTransitTypes.some(item => item.transitType === values.transitType)
+    ...(values.transitType && !configuredTransitTypes.some(item => normalizeTransitType(item.transitType) === normalizeTransitType(values.transitType))
       ? [{ _id: `legacy-${transaction._id}`, transitType: values.transitType }]
       : [])
   ];
@@ -61,7 +61,7 @@ export default function EntryUpdateEditDialog({
       const dateTime = new Date(values.dateTime);
       if (dateTime.getTime() !== new Date(transaction.dateTime).getTime()) payload.dateTime = dateTime.toISOString();
       if (quantity !== transaction.qty) payload.qty = quantity;
-      if (values.transitType !== transaction.transitType) payload.transitType = values.transitType;
+      if (normalizeTransitType(values.transitType) !== normalizeTransitType(transaction.transitType || "")) payload.transitType = values.transitType;
       const truckNo = internalTransfer ? "" : values.truckNo;
       const documentNo = internalTransfer ? "" : values.documentNo;
       if (truckNo !== (transaction.truckNo || "")) payload.truckNo = truckNo;
@@ -95,13 +95,13 @@ export default function EntryUpdateEditDialog({
       <Field label="BIN Number"><input disabled value={transaction.binNo} className={`${inputClass} bg-slate-100 text-slate-500`}/></Field>
       <Field label="Material Name"><input disabled value={material ? `${material.materialCode} · ${material.materialName}` : t("Material")} className={`${inputClass} bg-slate-100 text-slate-500`}/></Field>
       <Field label="Transit Type" required>
-        <select required disabled={transitTypesLoading || Boolean(transitTypeError)} value={values.transitType} onChange={event => {
+        <select required disabled={transitTypesLoading || Boolean(transitTypeError)} value={normalizeTransitType(values.transitType)} onChange={event => {
           const transitType = event.target.value;
           const clearVehicle = transitType && isInternalTransfer(transitType);
           setValues(current => ({ ...current, transitType, ...(clearVehicle ? { truckNo: "", documentNo: "" } : {}) }));
         }} className={selectClass}>
           <option value="">{transitTypesLoading ? t("Loading Transit Types…") : t("Select transit type")}</option>
-          {transitTypes.map(option => <option key={option._id} value={option.transitType}>{option.transitType}</option>)}
+          {transitTypes.map(option => <option key={option._id} value={normalizeTransitType(option.transitType)}>{option.transitType.toUpperCase()}</option>)}
         </select>
         {transitTypeError && <p role="alert" className="mt-1 text-[10px] text-red-600">{transitTypeError.message}</p>}
         {!transitTypesLoading && !transitTypeError && !configuredTransitTypes.length && <p role="status" className="mt-1 text-[10px] text-amber-700">{t("No Transit Type found. Add it in Data Master")}</p>}

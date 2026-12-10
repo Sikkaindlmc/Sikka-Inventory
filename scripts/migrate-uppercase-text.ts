@@ -3,6 +3,7 @@ import dotenv from "dotenv";
 import mongoose from "mongoose";
 import { connectDB, safeDatabaseErrorMessage } from "../src/lib/db";
 import { normalizeCategoryValue, normalizeQtyType } from "../src/lib/textNormalization";
+import { normalizeTransitType } from "../src/lib/transitType";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
 
@@ -14,7 +15,7 @@ const collectionFields: Record<string, Set<string>> = {
   qtytypes: new Set(["name"]),
   plant_categories: new Set(["categoryName", "historicalNames"]),
   plant_category_audits: new Set(["plantCode", "categoryName"]),
-  transit_types: new Set(["plantCode", "transitType"]),
+  transit_types: new Set(["plantCode", "transitType", "normalizedTransitType"]),
   users: new Set(["accessPlants"]),
   stackcards: new Set(["plantCode", "binNo", "binPrefix", "category", "qtyType", "materialCode", "materialName", "companyName", "plantAddress", "careOf"]),
   transactions: new Set(["plantCode", "binNo", "binPrefix", "category", "transitType", "truckNo", "documentNo", "remarks", "deleteReason", "materialCode", "materialName", "qtyType", "companyName", "plantAddress", "careOf"]),
@@ -26,6 +27,12 @@ const uniqueKeys: Record<string, (record: Record<string, unknown>) => string | n
   materials: record => makeUniqueKey(record.plantCode, record.materialCode),
   categories: record => makeUniqueKey(record.name),
   qtytypes: record => makeUniqueKey(record.name),
+  transit_types: record => makeUniqueKey(
+    record.plantCode,
+    String(record.materialId),
+    record.inventoryType,
+    normalizeTransitType(String(record.transitType || ""))
+  ),
   stackcards: record => makeUniqueKey(record.plantCode, record.binNo, String(record.materialId), record.category)
 };
 
@@ -34,6 +41,8 @@ function upper(value: unknown) {
 }
 
 function normalizeTextField(collection: string, key: string, value: string) {
+  if (key === "transitType") return normalizeTransitType(value);
+  if (collection === "transit_types" && key === "normalizedTransitType") return normalizeTransitType(value);
   if (key === "qtyType" || (collection === "qtytypes" && key === "name")) return normalizeQtyType(value);
   if (collection === "categories" || (collection === "materials" && key === "category")) return normalizeCategoryValue(value);
   return value.toUpperCase();

@@ -1,10 +1,8 @@
 "use client";
 import useSWR from "swr";
-import { useEffect, useState } from "react";
-import { Capacitor } from "@capacitor/core";
-import { ChevronLeft, ChevronRight, Cpu, Eye, Pencil, Trash2 } from "lucide-react";
+import { useEffect } from "react";
+import { Cpu, Eye, Pencil, Trash2 } from "lucide-react";
 import { fetcher, fmt, dateTime } from "@/lib/client";
-import { isAndroidWebView, recordNativeStackCardTap } from "@/lib/nativeDownloads";
 import { Material, Plant, StackCard, User } from "@/types";
 import Panel from "@/components/common/Panel";
 import Loader from "@/components/common/Loader";
@@ -14,38 +12,16 @@ function getMaterial(card: StackCard) {
   return typeof card.materialId === "object" ? card.materialId as Material : null;
 }
 
-type StackCardListResult = { items: StackCard[]; page?: number; pages?: number; total?: number };
+type StackCardListResult = { items: StackCard[] };
 
 export default function StackCardList({ user, plants, plantCode, refreshKey, onPreview, onDetails, onEdit, onDelete }: {
   user: User; plants: Plant[]; plantCode: string; refreshKey: number; onPreview: (id: string) => void; onDetails: (id: string) => void;
   onEdit: (card: StackCard) => void; onDelete: (card: StackCard) => void;
 }) {
   const { t } = useI18n();
-  const [page, setPage] = useState(1);
-  const isNative = Capacitor.isNativePlatform() || isAndroidWebView();
-  const paginatedQuery = new URLSearchParams({
-    ...(plantCode ? { plantCode } : {}),
-    page: String(page),
-    limit: "20"
-  });
-  const key = isNative
-    ? `/api/stack-cards?${paginatedQuery}`
-    : plantCode ? `/api/stack-cards?plantCode=${encodeURIComponent(plantCode)}` : "/api/stack-cards";
+  const key = plantCode ? `/api/stack-cards?plantCode=${encodeURIComponent(plantCode)}` : "/api/stack-cards";
   const { data, error, isLoading, mutate } = useSWR<StackCardListResult>(key, fetcher);
   useEffect(() => { if (refreshKey) void mutate(); }, [refreshKey, mutate]);
-  useEffect(() => { setPage(1); }, [plantCode]);
-  useEffect(() => {
-    if (isNative && data?.pages && page > data.pages) setPage(data.pages);
-  }, [data, isNative, page]);
-  function previewCard(card: StackCard, material: Material | null) {
-    recordNativeStackCardTap({
-      _id: card._id,
-      plantCode: card.plantCode,
-      binNo: card.binNo,
-      materialCode: material?.materialCode || ""
-    });
-    onPreview(card._id);
-  }
   return <Panel className="mb-3">
     <div className="flex items-center justify-between border-b border-line px-4 py-3 sm:px-5">
       <div><h2 className="text-sm font-semibold">{t("Stack Cards")}</h2><p className="mt-1 text-xs text-slate-500">{data?.total ?? data?.items.length ?? 0} {t("records")} · {t("select a balance to view full history")}</p></div>
@@ -66,7 +42,7 @@ export default function StackCardList({ user, plants, plantCode, refreshKey, onP
               lastEdit?.editedBy?.name || lastEdit?.editedBy?.fullName || lastEdit?.editedBy?.username;
             const lastEditedAt = card.editedAt || lastEdit?.editedAt;
             return <article key={card._id} className={`group/card relative h-[184px] min-w-0 overflow-hidden rounded-[18px] text-white shadow-[0_12px_28px_rgba(16,54,39,0.2)] transition duration-200 hover:-translate-y-1 hover:rotate-[-0.4deg] hover:shadow-[0_18px_36px_rgba(16,54,39,0.25)] ${tone}`}>
-              <button type="button" onClick={() => previewCard(card, material)} aria-label={t("Open printable Stack Card for {plant} BIN {bin}, {material}", { plant: card.plantCode, bin: card.binNo, material: material?.materialName || t("Material") })} className="absolute inset-0 z-0 rounded-[18px] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-forest focus-visible:ring-offset-2"/>
+              <button type="button" onClick={() => onPreview(card._id)} aria-label={t("Open printable Stack Card for {plant} BIN {bin}, {material}", { plant: card.plantCode, bin: card.binNo, material: material?.materialName || t("Material") })} className="absolute inset-0 z-0 rounded-[18px] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-forest focus-visible:ring-offset-2"/>
               <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[1] overflow-hidden rounded-[18px]">
                 <span className="absolute -right-12 -top-16 h-48 w-48 rounded-full border-[26px] border-white/10"/>
                 <span className="absolute -bottom-24 left-1/3 h-44 w-44 rounded-full border-[22px] border-white/10"/>
@@ -83,7 +59,7 @@ export default function StackCardList({ user, plants, plantCode, refreshKey, onP
                       <ActionButton label={t("Edit {bin} Stack Card", { bin: card.binNo })} onClick={() => onEdit(card)}><Pencil size={13}/></ActionButton>
                       <ActionButton label={t("Delete {bin} Stack Card", { bin: card.binNo })} onClick={() => onDelete(card)}><Trash2 size={13}/></ActionButton>
                     </>}
-                    <ActionButton label={t("Open PDF preview for {bin}", { bin: card.binNo })} onClick={() => previewCard(card, material)}><Eye size={13}/></ActionButton>
+                    <ActionButton label={t("Open PDF preview for {bin}", { bin: card.binNo })} onClick={() => onPreview(card._id)}><Eye size={13}/></ActionButton>
                   </div>
                 </div>
                 <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
@@ -102,13 +78,6 @@ export default function StackCardList({ user, plants, plantCode, refreshKey, onP
               <button type="button" onClick={() => onDetails(card._id)} aria-label={t("View transaction history for {bin}, balance {quantity} {unit}", { bin: card.binNo, quantity, unit })} className="absolute bottom-3 right-3 z-10 h-12 w-36 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/90"/>
             </article>;
           })}</div>
-          {isNative && data.pages && data.pages > 1 && <div className="flex items-center justify-between border-t border-line px-4 py-3">
-            <span className="text-xs text-slate-500">{t("Page {page} of {pages}", { page, pages: data.pages })}</span>
-            <div className="flex gap-2">
-              <button type="button" aria-label={t("Previous page")} disabled={page <= 1} onClick={() => setPage(value => value - 1)} className="grid h-10 w-10 place-items-center rounded-lg border border-line disabled:opacity-40"><ChevronLeft size={17}/></button>
-              <button type="button" aria-label={t("Next page")} disabled={page >= data.pages} onClick={() => setPage(value => value + 1)} className="grid h-10 w-10 place-items-center rounded-lg border border-line disabled:opacity-40"><ChevronRight size={17}/></button>
-            </div>
-          </div>}
           </>}
   </Panel>;
 }

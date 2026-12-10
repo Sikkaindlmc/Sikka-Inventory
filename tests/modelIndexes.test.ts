@@ -127,6 +127,14 @@ test("user-entered model text is uppercased while user names, login IDs and logo
   assert.equal(user.username, "admin.user");
   assert.deepEqual(user.accessPlants, ["UP16"]);
 
+  const transitType = new TransitTypeEntry({
+    plantCode: "id23", materialId: id, inventoryType: "INWARD",
+    transitType: " sto invoice ", normalizedTransitType: "STO INVOICE"
+  });
+  assert.equal(transitType.plantCode, "ID23");
+  assert.equal(transitType.transitType, "STO INVOICE");
+  assert.equal(transitType.normalizedTransitType, "STO INVOICE");
+
   const transaction = new Transaction({
     type: "INWARD", stackCardId: id, plantCode: "up16", binNo: "a01", binPrefix: "a",
     binSequence: 1, materialId: id, category: "good", qty: 1,

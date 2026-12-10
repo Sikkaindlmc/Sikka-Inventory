@@ -2,8 +2,6 @@
 
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
-import { Capacitor } from "@capacitor/core";
 import { useAuth } from "@/hooks/useAuth";
 import { apiRequest } from "@/lib/apiClient";
 import { isProfilePhotoMimeType, isProfilePhotoSizeAllowed } from "@/lib/profileImage";
@@ -26,7 +24,6 @@ export default function ProfileDialog({ user, onClose }: { user: User; onClose: 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [removePhoto, setRemovePhoto] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [cameraBusy, setCameraBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -61,27 +58,6 @@ export default function ProfileDialog({ user, onClose }: { user: User; onClose: 
     }
     setPhoto(selected);
     setRemovePhoto(false);
-  }
-
-  async function takePhoto() {
-    setCameraBusy(true);
-    try {
-      const captured = await Camera.getPhoto({
-        quality: 82,
-        width: 1024,
-        height: 1024,
-        resultType: CameraResultType.DataUrl,
-        source: CameraSource.Camera
-      });
-      if (!captured.dataUrl) throw new Error("The camera did not return an image.");
-      const image = await (await fetch(captured.dataUrl)).blob();
-      const extension = captured.format === "jpeg" ? "jpg" : captured.format || "jpg";
-      acceptPhoto(new File([image], `profile-photo.${extension}`, { type: image.type }));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to open the camera.");
-    } finally {
-      setCameraBusy(false);
-    }
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -122,7 +98,6 @@ export default function ProfileDialog({ user, onClose }: { user: User; onClose: 
         <div className="flex flex-wrap gap-2">
           <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" className="hidden" onChange={choosePhoto}/>
           <button type="button" className="min-h-11 rounded-lg border border-line px-3 py-2 text-sm font-semibold" onClick={() => fileInput.current?.click()}>{t("Upload / Change photo")}</button>
-          {Capacitor.isNativePlatform() && <button type="button" disabled={cameraBusy} className="min-h-11 rounded-lg border border-line px-3 py-2 text-sm font-semibold disabled:opacity-60" onClick={() => void takePhoto()}>{t(cameraBusy ? "Opening camera…" : "Take photo")}</button>}
           <button type="button" disabled={!user.profilePhotoUpdatedAt && !photo} className="rounded-lg border border-line px-3 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40" onClick={() => { setPhoto(null); setRemovePhoto(true); if (fileInput.current) fileInput.current.value = ""; }}>{t("Remove photo")}</button>
         </div>
       </div>
