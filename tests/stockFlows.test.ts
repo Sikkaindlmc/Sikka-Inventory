@@ -292,7 +292,7 @@ test("Stack Card category balances preserve each card's actual ledger weight", (
 
 test("inward and outward movement validation accepts configured transit names and positive quantities", () => {
   const base = {
-    plantCode: "PLANT-01", binNo: "B01", materialId: "0123456789abcdef01234567",
+    plantCode: "plant-01", binNo: "b01", materialId: "0123456789abcdef01234567",
     stackCardId: "0123456789abcdef01234567", requestId: "abcdef0123456789abcdef01",
     transitType: "STO", dateTime: "2026-04-01T10:00:00.000Z"
   };
@@ -317,6 +317,14 @@ test("inward and outward movement validation accepts configured transit names an
   const { materialId: _materialId, ...missingMaterial } = { ...base, type: "INWARD", qty: 1 };
   assert.equal(movementSchema.safeParse(missingBin).success, false);
   assert.equal(movementSchema.safeParse(missingMaterial).success, false);
+  const normalized = movementSchema.parse({
+    ...base, type: "INWARD", qty: 1, transitType: "Plant to Warehouse",
+    truckNo: "up16 ab 1234", documentNo: "doc-1"
+  });
+  assert.deepEqual(
+    [normalized.plantCode, normalized.binNo, normalized.transitType, normalized.truckNo, normalized.documentNo],
+    ["PLANT-01", "B01", "PLANT TO WAREHOUSE", "UP16 AB 1234", "DOC-1"]
+  );
 });
 
 test("movement selection must match the Stack Card plant, BIN, and material", () => {

@@ -21,7 +21,7 @@ async function patchHandler(request: Request, context: Context) {
     const user = await requireUser("masters");
     if (!hasCategoryMasterPermission(user, "edit")) throw new Error("FORBIDDEN");
     if (!mongoose.Types.ObjectId.isValid(context.params.id)) throw new Error("Category not found.");
-    const input = z.object({ categoryName: z.string().trim().min(1).max(80) }).strict().parse(await request.json());
+    const input = z.object({ categoryName: z.string().trim().min(1).max(80).transform(value => value.toUpperCase()) }).strict().parse(await request.json());
     const categoryName = input.categoryName.normalize("NFKC").trim();
     const normalizedCategoryName = normalizeDuplicateValue(categoryName);
 

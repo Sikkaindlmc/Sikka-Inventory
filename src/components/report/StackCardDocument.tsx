@@ -58,9 +58,10 @@ function variation(id: string, field: number) {
 }
 function Handwriting({ value, id, field }: { value: string; id: string; field: number }) {
   const tilt = variation(id, field);
-  const lineCount = value.split("\n").length;
+  const uppercaseValue = value.toUpperCase();
+  const lineCount = uppercaseValue.split("\n").length;
   const fontSize = lineCount > 2 ? Math.max(4.5, 18 / lineCount) : tilt.fontSize;
-  return <Text wrap={false} style={[styles.value, { marginTop: tilt.shift, fontSize, opacity: tilt.opacity, transform: `rotate(${tilt.rotation}deg)` }]}>{value}</Text>;
+  return <Text wrap={false} style={[styles.value, { marginTop: tilt.shift, fontSize, opacity: tilt.opacity, transform: `rotate(${tilt.rotation}deg)` }]}>{uppercaseValue}</Text>;
 }
 function PaperRow({ row }: { row?: ReturnType<typeof buildStackCardDisplayRows>[number] }) {
   const tx = row?.tx;
@@ -112,23 +113,23 @@ export default function StackCardDocument({ data, selectedPages }: { data: Stack
             </View>
           </MetaCell>
           <MetaCell width="12%" style="labelCell"><Text style={styles.label}>Company Name</Text></MetaCell>
-          <MetaCell width="48%" style="companyNameCell"><Text style={[styles.metaValue, styles.companyValue]}>{`${card.plant.companyName} C/o SIKKA INDUSTRIES & LOGISTOCS`}</Text></MetaCell>
+          <MetaCell width="48%" style="companyNameCell"><Text style={[styles.metaValue, styles.companyValue]}>{`${card.plant.companyName.toUpperCase()} C/O SIKKA INDUSTRIES & LOGISTOCS`}</Text></MetaCell>
           <MetaCell width="12%" style="labelCell"><Text style={styles.label}>Plant</Text></MetaCell>
-          <MetaCell width="16%" style="companyNameCell"><Text style={styles.metaValue}>{card.stackCard.plantCode}</Text></MetaCell>
+          <MetaCell width="16%" style="companyNameCell"><Text style={styles.metaValue}>{card.stackCard.plantCode.toUpperCase()}</Text></MetaCell>
         </View>
         <View style={[styles.metaRow, styles.secondMetaRow]}>
           <MetaCell width="12%" style="labelCell"><Text style={styles.label}>Address</Text></MetaCell>
-          <MetaCell width="64%" style="companyNameCell"><Text style={styles.metaValue}>{card.plant.plantAddress}</Text></MetaCell>
+          <MetaCell width="64%" style="companyNameCell"><Text style={styles.metaValue}>{card.plant.plantAddress.toUpperCase()}</Text></MetaCell>
           <MetaCell width="12%" style="labelCell"><Text style={styles.label}>BIN No.</Text></MetaCell>
-          <MetaCell width="12%" style="companyNameCell"><Text style={styles.metaValue}>{card.stackCard.binNo}</Text></MetaCell>
+          <MetaCell width="12%" style="companyNameCell"><Text style={styles.metaValue}>{card.stackCard.binNo.toUpperCase()}</Text></MetaCell>
         </View>
         <View style={[styles.metaRow, styles.thirdMetaRow, styles.materialMetaRow]}>
           <MetaCell width="13%"><Text style={styles.label}>Material code</Text></MetaCell>
-          <MetaCell width="14%"><Text style={styles.metaValue}>{card.material.materialCode}</Text></MetaCell>
+          <MetaCell width="14%"><Text style={styles.metaValue}>{card.material.materialCode.toUpperCase()}</Text></MetaCell>
           <MetaCell width="14%"><Text style={styles.label}>Material Name</Text></MetaCell>
-          <MetaCell width="29%"><Text style={styles.metaValue}>{card.material.materialName}</Text></MetaCell>
+          <MetaCell width="29%"><Text style={styles.metaValue}>{card.material.materialName.toUpperCase()}</Text></MetaCell>
           <MetaCell width="15%"><Text style={styles.label}>Category</Text></MetaCell>
-          <MetaCell width="15%"><Text style={styles.metaValue}>{card.stackCard.category}</Text></MetaCell>
+          <MetaCell width="15%"><Text style={styles.metaValue}>{card.stackCard.category.toUpperCase()}</Text></MetaCell>
         </View>
         <View style={styles.table}>
           <View style={styles.tableHeader}>{STACK_CARD_COLUMNS.map(column => <View key={column.title} style={[styles.headerCell, { width: column.width }]}><Text style={styles.headerText}>{column.title}</Text></View>)}</View>

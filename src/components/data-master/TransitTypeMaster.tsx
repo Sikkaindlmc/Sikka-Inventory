@@ -49,7 +49,7 @@ export default function TransitTypeMaster({ canEdit }: { canEdit: boolean }) {
       <div><h2 className="text-sm font-semibold">{t("Transit Type")}</h2><p className="mt-1 text-xs text-slate-500">{data?.total || 0} {t("records")}{!canEdit ? ` · ${t("View only")}` : ""}</p></div>
       <div className="flex flex-col gap-2 sm:flex-row">
         <label className="sr-only" htmlFor="transit-search">{t("Search Transit Types")}</label>
-        <div className="relative"><Search size={16} className="absolute left-3 top-3 text-slate-400"/><input id="transit-search" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} className={`${inputClass} pl-9`} placeholder={t("Search Transit Types")}/></div>
+        <div className="relative"><Search size={16} className="absolute left-3 top-3 text-slate-400"/><input type="search" id="transit-search" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} className={`${inputClass} pl-9`} placeholder={t("Search Transit Types")}/></div>
         <select aria-label={t("Filter by Plant")} value={plantCode} onChange={event => { setPlantCode(event.target.value); setPage(1); }} className={selectClass}><option value="">{t("All Plants")}</option>{plants.map(plant => <option key={plant._id} value={plant.plantCode}>{plant.plantCode}</option>)}</select>
         <select aria-label={t("Filter by Inventory Type")} value={inventoryType} onChange={event => { setInventoryType(event.target.value); setPage(1); }} className={selectClass}><option value="">{t("All Inventory Types")}</option><option value="INWARD">{t("Inward")}</option><option value="OUTWARD">{t("Outward")}</option></select>
         {canEdit && <button onClick={openNew} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-forest px-4 text-xs font-semibold text-white"><Plus size={16}/>{t("Add Transit Type")}</button>}
@@ -365,7 +365,7 @@ function MaterialMultiSelect({
       aria-label={t("Material Code")}
       className="relative z-20 mt-1 rounded-xl border border-line bg-white p-2 shadow-xl"
     >
-      <input autoFocus aria-label={t("Search materials")} value={search} onChange={event => setSearch(event.target.value)} className={`${inputClass} mb-2`} placeholder={t("Search materials")}/>
+      <input type="search" autoFocus aria-label={t("Search materials")} value={search} onChange={event => setSearch(event.target.value)} className={`${inputClass} mb-2`} placeholder={t("Search materials")}/>
       <button type="button" aria-pressed={allVisibleSelected} onClick={toggleVisibleMaterials} disabled={!visibleMaterials.length} className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold text-forest hover:bg-mint disabled:text-slate-400">
         <span aria-hidden="true" className="grid h-4 w-4 place-items-center rounded border border-slate-300 text-[10px]">{allVisibleSelected ? "✓" : ""}</span>
         {t("Select all")}

@@ -13,7 +13,7 @@ import { StackCardData } from "@/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 async function getStackCardData(request: Request) {
   const url = new URL(request.url);
@@ -55,7 +55,7 @@ export async function GET(request: Request) {
     if (!existsSync(fontPath)) throw new Error("The Stack Card handwriting font is missing from the deployment.");
     registerStackCardFont(fontPath);
     const document = React.createElement(StackCardDocument, { data: result, selectedPages }) as React.ReactElement;
-    const buffer = await renderToBuffer(document);
+    const buffer = Buffer.from(await renderToBuffer(document));
     const firstCard = result[0];
     const fileName = stackCardFileName(
       firstCard.stackCard.plantCode,
@@ -63,9 +63,9 @@ export async function GET(request: Request) {
     );
     const disposition = url.searchParams.get("inline") === "1" ? "inline" : "attachment";
 
-    return new Response(new Uint8Array(buffer), {
+    return new Response(buffer, {
       headers: {
-        "Cache-Control": "private, no-store",
+        "Cache-Control": "no-store",
         "Content-Disposition": `${disposition}; filename="${fileName}"`,
         "Content-Length": String(buffer.byteLength),
         "Content-Type": "application/pdf",

@@ -137,7 +137,7 @@ export default function EntryUpdateDialog({
           <label className="relative block w-full sm:max-w-xs">
             <span className="sr-only">{t("Search entries")}</span>
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/>
-            <input value={search} onChange={event => updateSearch(event.target.value)} placeholder={t("Search transit, vehicle, document…")} className={`${inputClass} pl-9`}/>
+            <input type="search" value={search} onChange={event => updateSearch(event.target.value)} placeholder={t("Search transit, vehicle, document…")} className={`${inputClass} pl-9`}/>
           </label>
         </div>
 

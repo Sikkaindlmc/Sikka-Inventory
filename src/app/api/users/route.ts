@@ -11,7 +11,7 @@ const createSchema = z.object({
   username: z.string().trim().min(3).max(40).regex(/^[a-zA-Z0-9._-]+$/),
   password: z.string().min(12).max(100),
   accessPages: z.array(z.enum(["dashboard", "masters", "inventory", "reports"])),
-  accessPlants: z.array(z.string().min(1)),
+  accessPlants: z.array(z.string().min(1).transform(value => value.toUpperCase())),
   categoryPermissions: z.array(z.enum(["view", "add", "edit", "delete"])).default([])
 });
 
@@ -61,7 +61,7 @@ async function patchHandler(request: Request) {
       id: z.string().min(1),
       fullName: z.string().trim().min(2).max(100),
       accessPages: z.array(z.enum(["dashboard", "masters", "inventory", "reports"])),
-      accessPlants: z.array(z.string().min(1)),
+      accessPlants: z.array(z.string().min(1).transform(value => value.toUpperCase())),
       categoryPermissions: z.array(z.enum(["view", "add", "edit", "delete"])).optional(),
       password: z.string().min(12).max(100).optional()
     }).parse(await request.json());

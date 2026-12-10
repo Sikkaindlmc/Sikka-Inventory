@@ -13,6 +13,7 @@ import { Transaction, StockLock } from "../src/models/Transaction";
 import { StackCard } from "../src/models/StackCard";
 import { TransactionAudit } from "../src/models/TransactionAudit";
 import { TransitTypeEntry } from "../src/models/TransitType";
+import { normalizeCategoryValue, normalizeQtyType } from "../src/lib/textNormalization";
 
 function hasIndex<T>(model: Model<T>, expectedKeys: Record<string, number>, unique: boolean) {
   return model.schema.indexes().some(([keys, options]) =>
@@ -94,6 +95,54 @@ test("Stack Card and opening transaction models accept zero and reject negative 
   assert.equal(opening.validateSync(), undefined);
   opening.qty = -1;
   assert.ok(opening.validateSync()?.errors.qty);
+});
+
+test("user-entered model text is uppercased while user names, login IDs and logo data remain unchanged", () => {
+  const id = new mongoose.Types.ObjectId();
+  const plant = new Plant({
+    plantCode: "up16", companyName: "Sikka Logistics", companyLogo: "data:image/png;base64,abc",
+    plantAddress: "main road", careOf: "warehouse"
+  });
+  assert.equal(plant.plantCode, "UP16");
+  assert.equal(plant.companyName, "SIKKA LOGISTICS");
+  assert.equal(plant.plantAddress, "MAIN ROAD");
+  assert.equal(plant.careOf, "WAREHOUSE");
+  assert.equal(plant.companyLogo, "data:image/png;base64,abc");
+
+  const material = new Material({
+    plantCode: "up16", plantCodes: ["up16"], materialCode: "ab12", materialName: "cotton bags",
+    qtyType: "bag", packWeight: 1, loose: false, category: ["Good"]
+  });
+  assert.equal(material.materialCode, "AB12");
+  assert.equal(material.materialName, "COTTON BAGS");
+  assert.equal(material.qtyType, "Bag");
+  assert.deepEqual(material.plantCodes, ["UP16"]);
+  assert.deepEqual(material.category, ["Good"]);
+
+  const user = new User({
+    fullName: "Admin User", username: "admin.user", passwordHash: "hash",
+    role: "admin", accessPlants: ["up16"]
+  });
+  assert.equal(user.fullName, "Admin User");
+  assert.equal(user.username, "admin.user");
+  assert.deepEqual(user.accessPlants, ["UP16"]);
+
+  const transaction = new Transaction({
+    type: "INWARD", stackCardId: id, plantCode: "up16", binNo: "a01", binPrefix: "a",
+    binSequence: 1, materialId: id, category: "good", qty: 1,
+    transitType: "plant to warehouse", truckNo: "up16 ab 1234", documentNo: "doc-1",
+    remarks: "received", dateTime: new Date(), createdBy: { userId: id, fullName: "Admin User" }
+  });
+  assert.equal(transaction.plantCode, "UP16");
+  assert.equal(transaction.binNo, "A01");
+  assert.equal(transaction.category, "GOOD");
+  assert.equal(transaction.transitType, "PLANT TO WAREHOUSE");
+  assert.equal(transaction.truckNo, "UP16 AB 1234");
+  assert.equal(transaction.documentNo, "DOC-1");
+  assert.equal(transaction.remarks, "RECEIVED");
+  assert.equal(transaction.createdBy.fullName, "Admin User");
+  assert.equal(normalizeQtyType("custom pack"), "CUSTOM PACK");
+  assert.equal(normalizeCategoryValue("custom category"), "CUSTOM CATEGORY");
 });
 
 test("Stack Card accepts legacy incomplete edit history and the current audit shape", () => {

@@ -5,7 +5,7 @@ export type BinRangeRecord = {
 };
 const schema = new Schema<BinRangeRecord>({
   plantCode: { type: String, required: true, uppercase: true },
-  from: { type: String, required: true }, to: { type: String, required: true },
+  from: { type: String, required: true, uppercase: true }, to: { type: String, required: true, uppercase: true },
   prefix: { type: String, required: true, uppercase: true },
   fromSequence: { type: Number, required: true, min: 0 },
   toSequence: { type: Number, required: true, min: 0 },

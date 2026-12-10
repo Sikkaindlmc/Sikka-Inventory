@@ -1,4 +1,5 @@
 import mongoose, { Model, Schema } from "mongoose";
+import { normalizeQtyType } from "@/lib/textNormalization";
 export type StackCardAudit = {
   editedBy?: {
     userId?: string;
@@ -41,8 +42,8 @@ const schema = new Schema<StackCardRecord>({
   categoryNormalized: { type: String, required: true, trim: true },
   materialId: { type: Schema.Types.ObjectId, ref: "Material", required: true },
   categoryId: { type: Schema.Types.ObjectId, ref: "CategoryMaster", index: true },
-  category: { type: String, required: true, trim: true },
-  qtyType: { type: String, required: true },
+  category: { type: String, required: true, uppercase: true, trim: true },
+  qtyType: { type: String, required: true, set: normalizeQtyType },
   openingQty: { type: Number, required: true, min: 0 },
   openingDateTime: { type: Date, required: true },
   createdBy: { id: { type: Schema.Types.ObjectId, ref: "User", required: true }, fullName: { type: String, required: true } },

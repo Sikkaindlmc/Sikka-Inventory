@@ -20,9 +20,9 @@ const actorSchema = new Schema<CategoryMasterActor>({
 
 const schema = new Schema<CategoryMasterRecord>({
   plantId: { type: Schema.Types.ObjectId, ref: "Plant", required: true },
-  categoryName: { type: String, required: true, trim: true, maxlength: 80 },
+  categoryName: { type: String, required: true, uppercase: true, trim: true, maxlength: 80 },
   normalizedCategoryName: { type: String, required: true, trim: true },
-  historicalNames: { type: [String], default: [] },
+  historicalNames: { type: [{ type: String, uppercase: true }], default: [] },
   status: { type: String, enum: ["Active", "Inactive"], default: "Active", required: true },
   createdBy: { type: actorSchema, required: true },
   updatedBy: { type: actorSchema },

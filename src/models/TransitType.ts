@@ -14,7 +14,7 @@ const schema = new Schema<TransitTypeRecord>({
   plantCode: { type: String, required: true, uppercase: true, trim: true },
   materialId: { type: Schema.Types.ObjectId, ref: "Material", required: true },
   inventoryType: { type: String, enum: ["INWARD", "OUTWARD"], required: true },
-  transitType: { type: String, required: true, trim: true },
+  transitType: { type: String, required: true, uppercase: true, trim: true },
   normalizedTransitType: { type: String, required: true }
 }, { timestamps: true, collection: "transit_types" });
 

@@ -42,6 +42,17 @@ If sign-in reports a server error, confirm `.env.local` contains `MONGODB_URI`, 
 
 Collections: users, plants, materials, binranges, qtytypes, categories, transactions and stock_locks. Stock levels are derived from transactions; `stock_locks` only serializes concurrent writes for the same plant/BIN/material/category and never stores a stock quantity.
 
+### Uppercase legacy text
+
+Text typed into application fields is uppercased as it is entered (including pasted text); search, username/login ID, email, password, URL, fixed dropdown choices and User Management names are excluded. API validation and MongoDB model setters also uppercase persisted user-entered text, except User Management names and user-name audit fields, which retain the entered case. Before migrating existing records, review a dry run:
+
+```sh
+npm run text:migrate-uppercase -- --dry-run
+npm run text:migrate-uppercase -- --apply
+```
+
+`--apply` first copies each affected collection to a timestamped `*_uppercase_backup_*` collection, then updates records. The migration stops without writing if uppercase conversion would violate a unique index; resolve the listed collisions and run the dry run again. Review any reported duplicate transaction groups before proceeding. Keep the backup collections until the migration is verified. The same web UI handler runs in the browser, installed PWA and Capacitor Android WebView.
+
 ## Vercel deployment
 
 1. Push the project to a Git provider and import it in Vercel.
@@ -70,7 +81,7 @@ Chrome/Edge show an **Install Sikka Inventory** prompt when the browser supports
 
 The service worker serves navigations from the network and uses stale-while-revalidate only for static assets. It never caches authenticated API data. When the browser is offline, navigation shows the Retry page and the app displays an Offline banner. The app-version endpoint is checked on open and every 30 minutes; deployments identified by Vercel commit SHA offer **New version available - Refresh**. Updates to the website do not require reinstalling.
 
-Stack Card PDFs are rendered by the server and delivered as authenticated file downloads, avoiding large client-side PDF/base64 allocations on mobile. Android native builds use DownloadManager; Android/Windows browsers use the browser download flow. On iPhone/iPad, PDF files are sent to the system share sheet, where the user can choose Save to Files, Print, Mail, or another app. PWA storage permissions are controlled by each browser/OS; a website cannot retain permanent storage permission.
+Stack Card PDFs are fully rendered into a server-side Buffer and delivered as authenticated file downloads, avoiding partial PDF streams. The Node.js PDF routes trace PDFKit's standard-font modules and the custom handwriting font. Desktop browsers and PWAs fetch and validate the PDF response before saving a Blob; Android native builds use DownloadManager to stream directly to Downloads. On iPhone/iPad, PDF files are sent to the system share sheet, where the user can choose Save to Files, Print, Mail, or another app. PWA storage permissions are controlled by each browser/OS; a website cannot retain permanent storage permission.
 
 ## Android app (Capacitor)
 

@@ -81,7 +81,7 @@ async function postHandler(request: Request) {
     if (!hasCategoryMasterPermission(user, "add")) throw new Error("FORBIDDEN");
     const input = z.object({
       plantId: z.string().min(1),
-      categoryNames: z.array(z.string().trim().min(1, "Enter every category name.").max(80)).min(1).max(40)
+      categoryNames: z.array(z.string().trim().min(1, "Enter every category name.").max(80).transform(value => value.toUpperCase())).min(1).max(40)
     }).parse(await request.json());
     if (!mongoose.Types.ObjectId.isValid(input.plantId)) throw new Error("Select a valid plant.");
     const names = input.categoryNames.map(name => name.normalize("NFKC").trim());

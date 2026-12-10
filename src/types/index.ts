@@ -1,4 +1,5 @@
 import type { TransitType } from "@/lib/transitType";
+export { categories, qtyTypes } from "@/lib/textNormalization";
 export type User = { id: string; fullName: string; username: string; role: "admin" | "sub-user"; accessPages: string[]; accessPlants: string[]; categoryPermissions?: string[]; language?: "en" | "hi"; profilePhotoUpdatedAt?: string };
 export type CategoryMasterPlant = Pick<Plant, "_id" | "plantCode" | "companyName">;
 export type CategoryMasterRecord = {
@@ -36,8 +37,6 @@ export type MasterItem = Plant | Material | BinRange | CategoryMasterRecord | { 
 export type StockOptions = { plants: Plant[]; bins: BinRange[]; materials: Material[]; categories?: StockCategoryOption[] };
 export type StackCardData = { stackCard: StackCard; plant: Plant; material: Material; rows: Tx[]; balance: number };
 export type StockReportData = { rows: { plantCode: string; binNo: string; materialCode: string; materialName: string; qtyType: string; category: string; quantity: number; weightMT: number }[]; totalQty: number; totalWeightMT: number };
-export const qtyTypes = ["MT", "Box", "Bag", "CAN", "Drum", "Pcs"];
-export const categories = ["Good", "Damage", "Rejection"];
 export const masterTabs: { id: MasterKind | "transit-types" | "category-master"; label: string }[] = [
   { id: "plants", label: "Plant Master" }, { id: "materials", label: "Material Master" }, { id: "bin-ranges", label: "BIN Master" }, { id: "transit-types", label: "Transit Type" }, { id: "category-master", label: "Category Master" }
 ];

@@ -55,7 +55,7 @@ export default function CategoryMaster({ user }: { user: User }) {
       <div className="flex flex-col gap-3 border-b border-line p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <div><h2 className="text-sm font-semibold">{t("Categories")}</h2><p className="mt-1 text-xs text-slate-500">{canView ? `${data?.total || 0} ${t("records")}` : t("You can add categories, but do not have permission to view records.")}</p></div>
         {canView && <div className="grid gap-2 sm:grid-cols-2">
-          <label className="relative block"><span className="sr-only">{t("Search category names")}</span><Search size={16} className="absolute left-3 top-3 text-slate-400"/><input aria-label={t("Search category names")} value={categorySearch} onChange={event => { setCategorySearch(event.target.value); setPage(1); }} className={`${inputClass} pl-9`} placeholder={t("Search category")}/></label>
+          <label className="relative block"><span className="sr-only">{t("Search category names")}</span><Search size={16} className="absolute left-3 top-3 text-slate-400"/><input type="search" aria-label={t("Search category names")} value={categorySearch} onChange={event => { setCategorySearch(event.target.value); setPage(1); }} className={`${inputClass} pl-9`} placeholder={t("Search category")}/></label>
           <select aria-label={t("Filter by Plant")} value={plantCode} onChange={event => { setPlantCode(event.target.value); setPage(1); }} className={selectClass}><option value="">{t("All Plants")}</option>{plants.map(plant => <option key={plant._id} value={plant.plantCode}>{plant.plantCode} · {plant.companyName}</option>)}</select>
         </div>}
       </div>

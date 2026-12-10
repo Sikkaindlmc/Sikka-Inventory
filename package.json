@@ -13,9 +13,10 @@
     "android:release": "cd android && gradlew.bat assembleRelease bundleRelease",
     "db:init": "tsx scripts/init-db.ts",
     "materials:migrate-pack-weight": "tsx scripts/migrate-material-pack-weight.ts",
+    "text:migrate-uppercase": "tsx scripts/migrate-uppercase-text.ts",
     "stack-cards:migrate-category-ids": "tsx scripts/migrate-stack-card-category-ids.ts",
     "seed:admin": "tsx scripts/seed-admin.ts",
-    "test": "tsx --test tests/stockFlows.test.ts tests/apiClient.test.ts tests/modelIndexes.test.ts tests/pwaManifest.test.ts tests/permissions.test.ts"
+    "test": "tsx --test tests/stockFlows.test.ts tests/apiClient.test.ts tests/modelIndexes.test.ts tests/pwaManifest.test.ts tests/permissions.test.ts tests/uppercaseText.test.ts tests/nativeDownloads.test.ts"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",

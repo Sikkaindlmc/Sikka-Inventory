@@ -119,7 +119,7 @@ function downloadTarget(url: string) {
   return target;
 }
 
-async function fetchDownloadBlob(url: string, mimeType: string) {
+export async function fetchDownloadBlob(url: string, mimeType: string) {
   const response = await fetch(url, { credentials: "include", cache: "no-store" });
   if (!response.ok) {
     let message = `The download failed with HTTP ${response.status}.`;
@@ -175,13 +175,8 @@ export async function downloadFileFromUrl(url: string, fileName: string, mimeTyp
     return { fallbackUrl: target.href };
   }
 
-  const link = document.createElement("a");
-  link.href = target.href;
-  link.download = fileName;
-  link.type = mimeType;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
+  const blob = await fetchDownloadBlob(target.href, mimeType);
+  await saveDownload(blob, fileName, mimeType);
   toast.message(`PDF download started: ${fileName}`);
   return {};
 }

@@ -4,6 +4,7 @@ import "./globals.css";
 import Toast from "@/components/common/Toast";
 import NativeAppFeatures from "@/components/native/NativeAppFeatures";
 import PwaInstallProvider from "@/components/pwa/PwaInstallProvider";
+import UppercaseTextBoundary from "@/components/common/UppercaseTextBoundary";
 import "@fontsource/noto-sans-devanagari/400.css";
 import "@fontsource/noto-sans-devanagari/600.css";
 import "@fontsource/noto-sans-devanagari/700.css";
@@ -53,5 +54,5 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <link rel="apple-touch-startup-image" href="/splash/apple-splash-1536x2048.png" media="(device-width: 768px) and (device-height: 1024px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)"/>
     <link rel="apple-touch-startup-image" href="/splash/apple-splash-1668x2388.png" media="(device-width: 834px) and (device-height: 1194px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)"/>
     <link rel="apple-touch-startup-image" href="/splash/apple-splash-2048x2732.png" media="(device-width: 1024px) and (device-height: 1366px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)"/>
-  </head><body><I18nProvider><PwaInstallProvider>{children}<Toast/><NativeAppFeatures/></PwaInstallProvider></I18nProvider></body></html>;
+  </head><body><I18nProvider><UppercaseTextBoundary><PwaInstallProvider>{children}<Toast/><NativeAppFeatures/></PwaInstallProvider></UppercaseTextBoundary></I18nProvider></body></html>;
 }

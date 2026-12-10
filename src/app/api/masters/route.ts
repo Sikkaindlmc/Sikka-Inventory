@@ -9,6 +9,7 @@ import { validateLogo } from "@/lib/validation";
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantCodes, materialPlantsFilter } from "@/lib/materialPlants";
 import { isDuplicateKeyError, normalizeDuplicateValue, normalizePlantCode, PLANT_CODE_DUPLICATE_MESSAGE, plantCodeMatchPattern, stackCardDuplicateFields, STACK_CARD_DUPLICATE_MESSAGE } from "@/lib/duplicateValidation";
+import { normalizeCategoryValue, normalizeQtyType } from "@/lib/textNormalization";
 
 const requestSchema = z.object({
   kind: z.enum(["plants", "materials", "bin-ranges", "qty-types", "categories"]),
@@ -67,9 +68,9 @@ async function postHandler(request: Request) {
       await Plant.init();
       validateLogo(data.companyLogo ?? "");
       const parsed = z.object({
-        plantCode: z.string().trim().min(1), companyName: z.string().trim().min(1),
-        companyLogo: z.string().optional().default(""), plantAddress: z.string().trim().min(1),
-        careOf: z.string().trim().min(1).default("Sikka Industries & Logistics")
+        plantCode: z.string().trim().min(1).transform(value => value.toUpperCase()), companyName: z.string().trim().min(1).transform(value => value.toUpperCase()),
+        companyLogo: z.string().optional().default(""), plantAddress: z.string().trim().min(1).transform(value => value.toUpperCase()),
+        careOf: z.string().trim().min(1).transform(value => value.toUpperCase()).default("Sikka Industries & Logistics")
       }).parse(data);
       parsed.plantCode = normalizePlantCode(parsed.plantCode);
       if (await Plant.exists({ plantCode: plantCodeMatchPattern(parsed.plantCode) })) throw new Error(PLANT_CODE_DUPLICATE_MESSAGE);
@@ -78,14 +79,17 @@ async function postHandler(request: Request) {
     }
     if (kind === "materials") {
       const parsed = z.object({
-        plantCode: z.string().trim().min(1).optional(), plantCodes: z.array(z.string().trim().min(1)).min(1).optional(),
-        materialCode: z.string().trim().min(1), materialName: z.string().trim().min(1),
-        qtyType: z.string().min(1), packWeight: z.coerce.number().positive("Pack Weight (KG) must be greater than zero."), loose: z.boolean().default(false),
-        category: z.array(z.string().min(1)).min(1)
+        plantCode: z.string().trim().min(1).transform(value => value.toUpperCase()).optional(), plantCodes: z.array(z.string().trim().min(1).transform(value => value.toUpperCase())).min(1).optional(),
+        materialCode: z.string().trim().min(1).transform(value => value.toUpperCase()), materialName: z.string().trim().min(1).transform(value => value.toUpperCase()),
+        qtyType: z.string().min(1).transform(normalizeQtyType), packWeight: z.coerce.number().positive("Pack Weight (KG) must be greater than zero."), loose: z.boolean().default(false),
+        category: z.array(z.string().min(1).transform(normalizeCategoryValue)).min(1)
       }).refine(value => value.plantCodes?.length || value.plantCode, "Select at least one plant.").parse(data);
       const plantCodes = Array.from(new Set((parsed.plantCodes || [parsed.plantCode!]).map(normalizePlantCode)));
       if (await Plant.countDocuments({ plantCode: { $in: plantCodes } }) !== plantCodes.length) throw new Error("Choose valid plants.");
-      if (await Material.exists({ materialCode: parsed.materialCode, ...materialPlantsFilter(plantCodes) })) {
+      if (await Material.exists({
+        ...materialPlantsFilter(plantCodes),
+        $expr: { $eq: [{ $toUpper: { $ifNull: ["$materialCode", ""] } }, parsed.materialCode] }
+      })) {
         throw new Error("This material code already exists for one or more selected plants.");
       }
       if (parsed.loose) parsed.qtyType = "MT";
@@ -93,7 +97,9 @@ async function postHandler(request: Request) {
     }
     if (kind === "bin-ranges") {
       const parsed = z.object({
-        plantCode: z.string().trim().min(1), from: z.string().trim().min(1), to: z.string().trim().min(1)
+        plantCode: z.string().trim().min(1).transform(value => value.toUpperCase()),
+        from: z.string().trim().min(1).transform(value => value.toUpperCase()),
+        to: z.string().trim().min(1).transform(value => value.toUpperCase())
       }).parse(data);
       const range = parseBinRange(parsed.from, parsed.to);
       const binRange = {
@@ -107,7 +113,8 @@ async function postHandler(request: Request) {
       if (overlap) throw new Error("This BIN range overlaps an existing range.");
       return NextResponse.json({ item: await BinRange.create({ ...parsed, ...binRange }) }, { status: 201 });
     }
-    const parsed = z.object({ name: z.string().trim().min(1).max(40) }).parse(data);
+    const normalizeName = kind === "qty-types" ? normalizeQtyType : normalizeCategoryValue;
+    const parsed = z.object({ name: z.string().trim().min(1).max(40).transform(normalizeName) }).parse(data);
     const item = kind === "qty-types" ? await QtyType.create(parsed) : await Category.create(parsed);
     return NextResponse.json({ item }, { status: 201 });
   } catch (error) { return apiError(error); }
@@ -123,10 +130,10 @@ async function patchHandler(request: Request) {
       await Plant.init();
       const parsed = z.object({
         plantCode: z.string().trim().min(1).optional(),
-        companyName: z.string().trim().min(1).optional(),
+        companyName: z.string().trim().min(1).transform(value => value.toUpperCase()).optional(),
         companyLogo: z.string().optional(),
-        plantAddress: z.string().trim().min(1).optional(),
-        careOf: z.string().trim().min(1).optional()
+        plantAddress: z.string().trim().min(1).transform(value => value.toUpperCase()).optional(),
+        careOf: z.string().trim().min(1).transform(value => value.toUpperCase()).optional()
       }).parse(data);
       if (parsed.companyLogo !== undefined) validateLogo(parsed.companyLogo);
       if (parsed.plantCode !== undefined) {
@@ -138,11 +145,11 @@ async function patchHandler(request: Request) {
     }
     if (kind === "materials") {
       const parsed = z.object({
-        plantCode: z.string().trim().min(1).optional(), plantCodes: z.array(z.string().trim().min(1)).min(1).optional(),
-        materialCode: z.string().trim().min(1).optional(),
-        materialName: z.string().trim().min(1).optional(), qtyType: z.string().min(1).optional(),
+        plantCode: z.string().trim().min(1).transform(value => value.toUpperCase()).optional(), plantCodes: z.array(z.string().trim().min(1).transform(value => value.toUpperCase())).min(1).optional(),
+        materialCode: z.string().trim().min(1).transform(value => value.toUpperCase()).optional(),
+        materialName: z.string().trim().min(1).transform(value => value.toUpperCase()).optional(), qtyType: z.string().min(1).transform(normalizeQtyType).optional(),
         packWeight: z.coerce.number().positive("Pack Weight (KG) must be greater than zero.").optional(),
-        loose: z.boolean().optional(), category: z.array(z.string().min(1)).min(1).optional(),
+        loose: z.boolean().optional(), category: z.array(z.string().min(1).transform(normalizeCategoryValue)).min(1).optional(),
         active: z.boolean().optional()
       }).strict().parse(data);
       Object.keys(data).forEach(key => delete data[key]);
@@ -182,8 +189,9 @@ async function patchHandler(request: Request) {
           const nextMaterialCode = typeof data.materialCode === "string" ? data.materialCode.trim() : current.materialCode;
           const normalizedMaterialCode = normalizeDuplicateValue(nextMaterialCode);
           if (await Material.exists({
-            _id: { $ne: current._id }, materialCode: nextMaterialCode,
-            ...materialPlantsFilter(nextPlantCodes)
+            _id: { $ne: current._id },
+            ...materialPlantsFilter(nextPlantCodes),
+            $expr: { $eq: [{ $toUpper: { $ifNull: ["$materialCode", ""] } }, nextMaterialCode] }
           }).session(session)) {
             throw new Error("This material code already exists for one or more selected plants.");
           }
@@ -217,8 +225,8 @@ async function patchHandler(request: Request) {
       if (!current) throw new Error("Record not found.");
       const parsed = z.object({
         plantCode: z.string().trim().min(1).optional(),
-        from: z.string().trim().min(1),
-        to: z.string().trim().min(1)
+        from: z.string().trim().min(1).transform(value => value.toUpperCase()),
+        to: z.string().trim().min(1).transform(value => value.toUpperCase())
       }).parse(data);
       const range = parseBinRange(parsed.from, parsed.to);
       const plantCode = parsed.plantCode || current.plantCode;

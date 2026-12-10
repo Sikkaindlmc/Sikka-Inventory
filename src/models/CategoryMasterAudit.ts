@@ -14,7 +14,7 @@ const schema = new Schema<CategoryMasterAuditRecord>({
   categoryId: { type: Schema.Types.ObjectId, required: true },
   plantId: { type: Schema.Types.ObjectId, ref: "Plant", required: true },
   plantCode: { type: String, required: true, uppercase: true, trim: true },
-  categoryName: { type: String, required: true, trim: true },
+  categoryName: { type: String, required: true, uppercase: true, trim: true },
   deletedBy: {
     id: { type: Schema.Types.ObjectId, ref: "User", required: true },
     fullName: { type: String, required: true }

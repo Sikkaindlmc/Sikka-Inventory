@@ -11,7 +11,7 @@ const schema = new Schema<UserRecord>({
   passwordHash: { type: String, required: true, select: false },
   role: { type: String, enum: ["admin", "sub-user"], default: "sub-user" },
   authVersion: { type: Number, default: 0 },
-  accessPages: { type: [String], default: [] }, accessPlants: { type: [String], default: [] },
+  accessPages: { type: [String], default: [] }, accessPlants: { type: [{ type: String, uppercase: true }], default: [] },
   categoryPermissions: { type: [String], enum: ["view", "add", "edit", "delete"], default: [] },
   active: { type: Boolean, default: true },
   language: { type: String, enum: ["en", "hi"], default: "en" },

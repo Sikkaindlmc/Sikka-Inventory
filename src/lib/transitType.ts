@@ -8,11 +8,12 @@ export const TRANSIT_TYPES = [
 export type TransitType = string;
 
 export function isInternalTransfer(transitType: string) {
-  return transitType === "BIN to BIN Move" || transitType === "Raw to FG Move";
+  const normalized = normalizeTransitType(transitType);
+  return normalized === normalizeTransitType("BIN to BIN Move") || normalized === normalizeTransitType("Raw to FG Move");
 }
 
 export function isBinToBinTransfer(transitType: string) {
-  return transitType === "BIN to BIN Move";
+  return normalizeTransitType(transitType) === normalizeTransitType("BIN to BIN Move");
 }
 
 export function normalizeTransitType(value: string) {

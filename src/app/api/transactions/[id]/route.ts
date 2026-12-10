@@ -20,14 +20,14 @@ import {
 
 type Context = { params: { id: string } };
 const editSchema = z.object({
-  plantCode: z.string().trim().min(1).optional(),
+  plantCode: z.string().trim().min(1).transform(value => value.toUpperCase()).optional(),
   materialId: z.string().regex(/^[a-fA-F0-9]{24}$/).optional(),
   dateTime: z.coerce.date().optional(),
   qty: z.coerce.number().positive().optional(),
   shortageKg: z.coerce.number().finite().min(0).optional(),
-  transitType: z.string().trim().min(1).max(100).optional(),
-  truckNo: z.string().trim().max(80).optional(),
-  documentNo: z.string().trim().max(80).optional(),
+  transitType: z.string().trim().min(1).max(100).transform(value => value.toUpperCase()).optional(),
+  truckNo: z.string().trim().max(80).transform(value => value.toUpperCase()).optional(),
+  documentNo: z.string().trim().max(80).transform(value => value.toUpperCase()).optional(),
 }).strict().refine(value => Object.keys(value).length > 0, "Provide at least one entry change.");
 function negativeBalanceMessage(date: Date | string) {
   const formatted = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(date));
@@ -151,29 +151,33 @@ async function patchHandler(request: Request, context: Context) {
         const transferAccounting = isTransferOutward
           ? calculateBinTransfer(nextQty, nextShortageKg, material.qtyType, material.packWeight)
           : null;
-        const nextTruckNo = isTransferOutward
+        const nextTruckNo = (isTransferOutward
           ? nextShortageKg > 0 ? `LOSS - ${nextShortageKg} KG` : ""
           : isTransferInward || (nextTransitType && isInternalTransfer(nextTransitType))
           ? ""
-          : input.truckNo ?? transaction.truckNo ?? "";
-        const nextDocumentNo = isTransferOutward
+          : input.truckNo ?? transaction.truckNo ?? "").toUpperCase();
+        const nextDocumentNo = (isTransferOutward
           ? transferDocumentLabel([], nextQty)
           : isTransferInward
             ? `FROM BIN - ${transferOutward?.binNo || ""}`
           : nextTransitType && isInternalTransfer(nextTransitType)
             ? ""
-          : input.documentNo ?? transaction.documentNo ?? "";
+          : input.documentNo ?? transaction.documentNo ?? "").toUpperCase();
         if (transaction.type !== "OPENING" && !transferOutward) {
           const duplicateEntry = await Transaction.exists({
             _id: { $ne: transaction._id },
             type: { $in: ["INWARD", "OUTWARD"] },
             isDeleted: { $ne: true },
-            plantCode,
             dateTime: input.dateTime ?? transaction.dateTime,
-            binNo,
             materialId: material._id,
-            truckNo: nextTruckNo,
-            documentNo: nextDocumentNo
+            $expr: {
+              $and: [
+                { $eq: [{ $toUpper: { $ifNull: ["$plantCode", ""] } }, plantCode] },
+                { $eq: [{ $toUpper: { $ifNull: ["$binNo", ""] } }, binNo] },
+                { $eq: [{ $toUpper: { $ifNull: ["$truckNo", ""] } }, nextTruckNo] },
+                { $eq: [{ $toUpper: { $ifNull: ["$documentNo", ""] } }, nextDocumentNo] }
+              ]
+            }
           }).session(session);
           if (duplicateEntry) {
             throw new Error("An entry with the same Plant, date, BIN, Material, Vehicle Number and Document No already exists.");

@@ -9,20 +9,20 @@ export const loginSchema = z.object({
 
 const movementInputSchema = z.object({
   type: z.enum(["INWARD", "OUTWARD"]),
-  plantCode: z.string().trim().min(1),
+  plantCode: z.string().trim().min(1).transform(value => value.toUpperCase()),
   binNo: z.string().trim().toUpperCase().regex(/^[A-Z]*[0-9]+$/),
   materialId: z.string().regex(/^[a-fA-F0-9]{24}$/).transform(value => value.toLowerCase()),
   stackCardId: z.string().min(1),
   requestId: z.string().regex(/^[a-fA-F0-9]{24}$/, "Invalid transaction request."),
-  transitType: z.string().trim().min(1).max(100),
+  transitType: z.string().trim().min(1).max(100).transform(value => value.toUpperCase()),
   qty: z.unknown(),
   shortageKg: z.coerce.number().finite().min(0).optional().default(0),
   destinationAllocations: z.array(z.object({
     destinationStackCardId: z.string().regex(/^[a-fA-F0-9]{24}$/).transform(value => value.toLowerCase()),
     qty: z.coerce.number().finite().positive()
   }).strict()).max(100).optional().default([]),
-  truckNo: z.string().trim().max(80).optional().default(""),
-  documentNo: z.string().trim().max(80).optional().default(""),
+  truckNo: z.string().trim().max(80).transform(value => value.toUpperCase()).optional().default(""),
+  documentNo: z.string().trim().max(80).transform(value => value.toUpperCase()).optional().default(""),
   dateTime: z.coerce.date()
 }).strict().superRefine((input, ctx) => {
   const quantity = typeof input.qty === "number"

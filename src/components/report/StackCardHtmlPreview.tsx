@@ -180,7 +180,7 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
     <header className="stack-card-preview-toolbar no-print">
       <div className="min-w-0">
         <h2 className="truncate text-sm font-bold">{t("Stack Card Preview")}</h2>
-        <p className="mt-1 truncate text-[10px] text-slate-500">{data.map(card => `${card.stackCard.plantCode} · ${card.stackCard.binNo}`).join(" | ")}</p>
+        <p className="mt-1 truncate text-[10px] text-slate-500">{data.map(card => `${card.stackCard.plantCode.toUpperCase()} · ${card.stackCard.binNo.toUpperCase()}`).join(" | ")}</p>
       </div>
       <div className="flex shrink-0 gap-2">
         {pagination && pagination.pages > 1 && <>
@@ -207,23 +207,23 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
           <div className="stack-card-meta-grid stack-card-meta-first">
             <MetaCell value={<div className="flex items-center justify-center gap-1"><img src={card.plant.companyLogo || "/logo.jpg"} alt="" className="h-4 w-4 object-contain"/><span className="font-bold underline">Stack Card</span></div>} className="stack-card-meta-company"/>
             <MetaCell label="Company Name" value=""/>
-            <MetaCell value={`${card.plant.companyName} C/o SIKKA INDUSTRIES & LOGISTOCS`} className="stack-card-meta-company"/>
+            <MetaCell value={`${card.plant.companyName.toUpperCase()} C/O SIKKA INDUSTRIES & LOGISTOCS`} className="stack-card-meta-company"/>
             <MetaCell label="Plant" value=""/>
-            <MetaCell value={card.stackCard.plantCode} className="stack-card-meta-company"/>
+            <MetaCell value={card.stackCard.plantCode.toUpperCase()} className="stack-card-meta-company"/>
           </div>
           <div className="stack-card-meta-grid stack-card-meta-second">
             <MetaCell label="Address" value=""/>
-            <MetaCell value={card.plant.plantAddress} className="stack-card-meta-company"/>
+            <MetaCell value={card.plant.plantAddress.toUpperCase()} className="stack-card-meta-company"/>
             <MetaCell label="BIN No." value=""/>
-            <MetaCell value={card.stackCard.binNo} className="stack-card-meta-company"/>
+            <MetaCell value={card.stackCard.binNo.toUpperCase()} className="stack-card-meta-company"/>
           </div>
           <div className="stack-card-meta-grid stack-card-meta-third">
             <MetaCell label="Material code" value=""/>
-            <MetaCell value={card.material.materialCode}/>
+            <MetaCell value={card.material.materialCode.toUpperCase()}/>
             <MetaCell label="Material Name" value=""/>
-            <MetaCell value={card.material.materialName}/>
+            <MetaCell value={card.material.materialName.toUpperCase()}/>
             <MetaCell label="Category" value=""/>
-            <MetaCell value={card.stackCard.category}/>
+            <MetaCell value={card.stackCard.category.toUpperCase()}/>
           </div>
           <table className="stack-card-ledger">
             <colgroup>{STACK_CARD_COLUMNS.map(column => <col key={column.title} style={{ width: column.width }}/>)}</colgroup>
@@ -241,7 +241,7 @@ export default function StackCardHtmlPreview({ data, downloadUrl, pagination, on
                     {value && <span
                       className={index === 1 || index === 6 ? "stack-card-ledger-multiline" : undefined}
                       style={index === 1 || index === 6 ? { fontSize: `${Math.min(0.82, 2.2 / value.split("\n").length)}cqw` } : undefined}
-                    >{value}</span>}
+                    >{value.toUpperCase()}</span>}
                     {index === 1 && tx?.isDeleted && <small className="stack-card-deleted-note">Deleted</small>}
                   </td>)}
                 </tr>;
