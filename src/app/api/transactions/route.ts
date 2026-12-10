@@ -15,6 +15,36 @@ import { associatedTransactionFilter } from "@/lib/transactionDeletion";
 import { allocateTransferWeight, calculateBinTransfer, transferDocumentLabel, validateBinTransferAllocations } from "@/lib/binTransfer";
 import type { StackCardRecord } from "@/models/StackCard";
 
+function movementLogField(raw: unknown, field: string) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "";
+  const value = (raw as Record<string, unknown>)[field];
+  return typeof value === "string" ? value.replace(/[\r\n\t]/g, " ").trim().slice(0, 120) : "";
+}
+
+function redactMovementError(error: unknown) {
+  let stack = error instanceof Error ? error.stack || error.message : String(error);
+  const secretVariable = /(?:PASSWORD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|CREDENTIAL|MONGODB_URI)/i;
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value && secretVariable.test(name)) stack = stack.split(value).join(`[REDACTED_${name}]`);
+  }
+  return stack
+    .replace(/((?:mongodb(?:\+srv)?|redis|rediss|postgres(?:ql)?):\/\/)[^/@\s]+@/gi, "$1[REDACTED]@")
+    .replace(/\b(password|secret|token|api[_-]?key|authorization)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1$2[REDACTED]");
+}
+
+function logMovementFailure(request: Request, raw: unknown, error: unknown) {
+  const pathname = new URL(request.url).pathname;
+  const route = pathname.endsWith("/api/inventory/inward") ? "/api/inventory/inward"
+    : pathname.endsWith("/api/inventory/outward") ? "/api/inventory/outward"
+    : "/api/transactions";
+  console.error(`[${route}] Inventory movement save failed:`, {
+    plantCode: movementLogField(raw, "plantCode"),
+    binNo: movementLogField(raw, "binNo"),
+    transitType: movementLogField(raw, "transitType"),
+    stack: redactMovementError(error)
+  });
+}
+
 async function currentBalance(filter: Record<string, unknown>, session?: mongoose.ClientSession) {
   const [result] = await Transaction.aggregate([
     { $match: { ...filter, isDeleted: { $ne: true } } },
@@ -82,9 +112,10 @@ async function getHandler(request: Request) {
 }
 
 async function postHandler(request: Request) {
+  let raw: unknown;
   try {
     const user = await requireUser("inventory");
-    const raw: unknown = await request.json();
+    raw = await request.json();
     if (raw && typeof raw === "object" && !Array.isArray(raw) && "category" in raw) {
       throw new Error("Category is assigned by the selected Stack Card and must not be sent.");
     }
@@ -322,7 +353,10 @@ async function postHandler(request: Request) {
       });
       return NextResponse.json({ item: created }, { status: 201 });
     } finally { await session.endSession(); }
-  } catch (error) { return apiError(error); }
+  } catch (error) {
+    logMovementFailure(request, raw, error);
+    return apiError(error);
+  }
 }
 
 export const GET = withApiResponse(getHandler);

@@ -21,16 +21,33 @@ export type TransitTypeConfigurationCriteria = {
   transitType: string;
 };
 
-function materialIdStrings(value: unknown): string[] {
-  const values = Array.isArray(value) ? value : [value];
-  return values.flatMap(item => {
-    if (typeof item === "string" || typeof item === "number") return [String(item).toLowerCase()];
-    if (item && typeof item === "object" && "_id" in item) return materialIdStrings(item._id);
-    if (item && typeof item === "object" && "toHexString" in item && typeof item.toHexString === "function") {
-      return [item.toHexString().toLowerCase()];
-    }
-    return [];
-  });
+const MAX_MATERIAL_ID_DEPTH = 3;
+
+export function materialIdStrings(value: unknown): string[] {
+  return materialIdStringsAtDepth(value, 0);
+}
+
+function materialIdStringsAtDepth(value: unknown, depth: number): string[] {
+  if (depth > MAX_MATERIAL_ID_DEPTH) return [];
+  if (typeof value === "string") {
+    const materialId = value.trim();
+    return materialId ? [materialId.toLowerCase()] : [];
+  }
+  if (!value || typeof value !== "object") return [];
+  if (Array.isArray(value)) {
+    return value.flatMap(item => materialIdStringsAtDepth(item, depth + 1));
+  }
+  if ("toHexString" in value && typeof value.toHexString === "function") {
+    const materialId = value.toHexString();
+    return typeof materialId === "string" && materialId.trim()
+      ? [materialId.trim().toLowerCase()]
+      : [];
+  }
+  if ("_id" in value) {
+    const materialId = value._id;
+    if (materialId !== value) return materialIdStringsAtDepth(materialId, depth + 1);
+  }
+  return [];
 }
 
 export function matchesTransitTypeConfiguration(

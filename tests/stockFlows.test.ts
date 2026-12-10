@@ -1,6 +1,7 @@
 import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { ObjectId } from "mongodb";
 import { renderToBuffer } from "@react-pdf/renderer";
 import StackCardDocument, { registerStackCardFont } from "../src/components/report/StackCardDocument";
 import { calculateRunningBalance, calculateRunningWeight, categoryTotals, checkOutwardTimeline, checkOutwardWeightTimeline, getLatestCardBalance, getStackCardWeight, negativeBalanceDate } from "../src/lib/stockCalc";
@@ -29,7 +30,7 @@ import { normalizePlantCode, plantCodeMatchPattern, stackCardDuplicateFields } f
 import type { SessionUser } from "../src/lib/auth";
 import { movementSchema, stackCardMatchesMovementSelection } from "../src/lib/validation";
 import {
-  INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isBinToBinTransfer,
+  INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, materialIdStrings,
   matchesTransitTypeConfiguration, normalizeTransitType, TRANSIT_TYPES
 } from "../src/lib/transitType";
 import { isProfilePhotoMimeType, isProfilePhotoSizeAllowed, MAX_PROFILE_PHOTO_BYTES } from "../src/lib/profileImage";
@@ -419,6 +420,21 @@ test("Transit Type configuration matching trims and ignores case across multiple
   }, {
     plantCode: "ID23", materialIds: ["material-2"], inventoryType: "INWARD", transitType: "STO INVOICE"
   }), false);
+});
+
+test("Transit Type material ID extraction handles ObjectIds, populated records and cycles", () => {
+  const firstId = new ObjectId("65a000000000000000000001");
+  const secondId = new ObjectId("65a000000000000000000002");
+  const selfReferencing: { _id?: unknown } = {};
+  selfReferencing._id = selfReferencing;
+
+  assert.deepEqual(materialIdStrings("  MATERIAL-1  "), ["material-1"]);
+  assert.deepEqual(materialIdStrings(firstId), [firstId.toHexString()]);
+  assert.deepEqual(materialIdStrings([firstId, secondId]), [firstId.toHexString(), secondId.toHexString()]);
+  assert.deepEqual(materialIdStrings({ _id: firstId }), [firstId.toHexString()]);
+  assert.deepEqual(materialIdStrings(selfReferencing), []);
+  assert.deepEqual(materialIdStrings([null, undefined, 23, "  "]), []);
+  assert.deepEqual(materialIdStrings(undefined), []);
 });
 
 test("Transit Type records group by plant, material and inventory type in creation order", () => {
