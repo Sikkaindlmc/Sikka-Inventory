@@ -6,9 +6,9 @@ import { connectDB } from "@/lib/db";
 import { formatBinCode, parseBinCode } from "@/lib/binCode";
 import { isDuplicateKeyError, STACK_CARD_DUPLICATE_MESSAGE, stackCardDuplicateFields } from "@/lib/duplicateValidation";
 import { BinRange, Material, Plant, StackCard, Transaction, TransactionAudit } from "@/lib/models";
-import { calculateRunningBalance, calculateRunningWeight, negativeBalanceDate, negativeWeightDate } from "@/lib/stockCalc";
+import { calculateRunningBalance, calculateRunningWeight, checkOutwardTimeline, negativeBalanceDate, negativeWeightDate } from "@/lib/stockCalc";
 import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
-import { isBinToBinTransfer, isInternalTransfer, normalizeTransitType } from "@/lib/transitType";
+import { INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, isInternalTransfer, normalizeTransitType } from "@/lib/transitType";
 import { findConfiguredTransitType, transitTypeConfigurationError } from "@/lib/transitTypeConfiguration";
 import { convertQuantity } from "@/lib/weightCalc";
 import {
@@ -17,6 +17,10 @@ import {
 } from "@/lib/binTransfer";
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter } from "@/lib/materialPlants";
+import {
+  duplicateTransactionMessage, matchesDuplicateTransaction, shouldCheckTransactionDuplicate,
+  transactionDuplicateLockKey, type DuplicateTransactionValues
+} from "@/lib/transactionDuplicate";
 import {
   associatedTransactionFilter, assertTransactionDeleteAdmin, assertTransactionEditAccess, countRelatedMovements,
   isBinTransferDestination, transactionDeleteConfirmationSchema, transactionLockKey
@@ -80,6 +84,19 @@ async function patchHandler(request: Request, context: Context) {
         plantCode: target.plantCode, binNo: target.binNo, materialId: target.materialId, category: target.category
       }).select("_id").lean();
     if (!lockCard) throw new Error("Stack Card not found.");
+    const requestedEntryCardForLock = input.stackCardId
+      ? await StackCard.findById(input.stackCardId).select("plantCode binNo").lean()
+      : null;
+    const duplicateLockKeys = target.type === "INWARD" || target.type === "OUTWARD"
+      ? Array.from(new Set([
+        transactionDuplicateLockKey(target.type, target.plantCode, target.binNo),
+        transactionDuplicateLockKey(
+          target.type,
+          input.plantCode || requestedEntryCardForLock?.plantCode || target.plantCode,
+          requestedEntryCardForLock?.binNo || target.binNo
+        )
+      ]))
+      : [];
     const linkedOutward = target.transferOutwardId
       ? await Transaction.findById(target.transferOutwardId).select("stackCardId").lean()
       : null;
@@ -101,7 +118,8 @@ async function patchHandler(request: Request, context: Context) {
       ...(input.transferOutwardId ? [input.transferOutwardId] : []),
       ...linkedInwardsForLocks.map(inward => String(inward.transferDestinationStackCardId || inward.stackCardId)),
       ...(input.stackCardId ? [input.stackCardId] : []),
-      ...(input.destinationAllocations || []).map(allocation => allocation.destinationStackCardId)
+      ...(input.destinationAllocations || []).map(allocation => allocation.destinationStackCardId),
+      ...duplicateLockKeys
     ])).sort();
     await Promise.all(lockKeys.map(initializeStockLock));
     const session = await mongoose.startSession();
@@ -189,9 +207,6 @@ async function patchHandler(request: Request, context: Context) {
         const duplicateFields = stackCardDuplicateFields(binNo, material.materialCode, category);
         const duplicate = isEntryMove ? false : await StackCard.exists({ ...duplicateFields, _id: { $ne: stackCard._id } }).session(session);
         if (duplicate) throw new Error(STACK_CARD_DUPLICATE_MESSAGE);
-        if (isEntryMove && entryCard.category !== stackCard.category) {
-          throw new Error("Category cannot be changed while editing an entry.");
-        }
         const nextQty = input.qty ?? transaction.qty;
         const nextShortageKg = input.shortageKg ?? transaction.shortageKg ?? 0;
         const nextTransferVehicleNo = input.transferVehicleNo ?? transaction.transferVehicleNo ?? "";
@@ -277,25 +292,32 @@ async function patchHandler(request: Request, context: Context) {
           : nextTransitType && isInternalTransfer(nextTransitType)
             ? ""
           : input.documentNo ?? transaction.documentNo ?? "");
-        if (transaction.type !== "OPENING" && !isTransferOutward && !isTransferInward) {
-          const duplicateEntry = await Transaction.exists({
+        if ((transaction.type === "INWARD" || transaction.type === "OUTWARD") &&
+            shouldCheckTransactionDuplicate({
+              type: transaction.type, transitType: nextTransitType,
+              truckNo: nextTruckNo, documentNo: nextDocumentNo
+            })) {
+          const duplicateValues: DuplicateTransactionValues = {
+            type: transaction.type,
+            plantCode,
+            binNo,
+            truckNo: nextTruckNo,
+            documentNo: nextDocumentNo,
+            qty: nextQty
+          };
+          const candidates = await Transaction.find({
             _id: { $ne: transaction._id },
-            type: { $in: ["INWARD", "OUTWARD"] },
+            type: transaction.type,
             isDeleted: { $ne: true },
-            dateTime: input.dateTime ?? transaction.dateTime,
-            materialId: material._id,
-            $expr: {
-              $and: [
-                { $eq: [{ $toUpper: { $ifNull: ["$plantCode", ""] } }, plantCode] },
-                { $eq: [{ $toUpper: { $ifNull: ["$binNo", ""] } }, binNo] },
-                { $eq: [{ $toUpper: { $ifNull: ["$truckNo", ""] } }, nextTruckNo] },
-                { $eq: [{ $toUpper: { $ifNull: ["$documentNo", ""] } }, nextDocumentNo] }
-              ]
-            }
-          }).session(session);
-          if (duplicateEntry) {
-            throw new Error("An entry with the same Plant, date, BIN, Material, Vehicle Number and Document No already exists.");
-          }
+            plantCode,
+            binNo,
+            qty: nextQty
+          }).select("_id type plantCode binNo truckNo documentNo qty dateTime createdBy.fullName")
+            .sort({ dateTime: 1, _id: 1 }).session(session).lean();
+          const duplicate = candidates.find(candidate =>
+            matchesDuplicateTransaction(candidate, duplicateValues)
+          );
+          if (duplicate) throw new Error(duplicateTransactionMessage(duplicate));
         }
 
         const editor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName };
@@ -633,7 +655,8 @@ async function patchHandler(request: Request, context: Context) {
 
         if (input.qty !== undefined && transaction.type === "OPENING") setTracked(stackCard, "openingQty", input.qty, cardPrevious, cardNext);
         if (input.dateTime && transaction.type === "OPENING") setTracked(stackCard, "openingDateTime", input.dateTime, cardPrevious, cardNext);
-        if (input.dateTime && transaction.type !== "OPENING" && input.dateTime < entryCard.openingDateTime) {
+        const nextDateTime = input.dateTime ?? transaction.dateTime;
+        if ((input.dateTime || isEntryMove) && transaction.type !== "OPENING" && nextDateTime < entryCard.openingDateTime) {
           throw new Error("Transaction date cannot be before the Stack Card opening date-time.");
         }
         for (const row of transactions) {
@@ -687,6 +710,16 @@ async function patchHandler(request: Request, context: Context) {
         if (negativeWeightAt) throw new Error(`This change would make the running stock weight negative on ${new Date(negativeWeightAt).toLocaleDateString("en-GB")}.`);
         if (isEntryMove) {
           const targetTimeline = await Transaction.find({ stackCardId: entryCard._id }).session(session);
+          if (transaction.type === "OUTWARD") {
+            try {
+              checkOutwardTimeline(0, targetTimeline.filter(row => !row.isDeleted), transaction._id);
+            } catch (error) {
+              if (error instanceof Error && error.message.startsWith("Outward quantity exceeds available stock")) {
+                throw new Error(INVALID_OUTWARD_QUANTITY);
+              }
+              throw error;
+            }
+          }
           const targetNegativeAt = negativeBalanceDate(targetTimeline);
           if (targetNegativeAt) throw new Error(negativeBalanceMessage(targetNegativeAt));
           const targetNegativeWeightAt = negativeWeightDate(targetTimeline, material.qtyType, material.packWeight);

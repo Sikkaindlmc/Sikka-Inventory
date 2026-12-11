@@ -15,6 +15,10 @@ import { associatedTransactionFilter } from "@/lib/transactionDeletion";
 import { allocateTransferWeight, assertTransferWeightAvailable, calculateBinTransfer, transferDocumentLabel, validateBinTransferAllocations } from "@/lib/binTransfer";
 import type { StackCardRecord } from "@/models/StackCard";
 import { getStackCardAvailability } from "@/lib/stackCardAvailability";
+import {
+  duplicateTransactionMessage, matchesDuplicateTransaction, shouldCheckTransactionDuplicate,
+  transactionDuplicateLockKey, type DuplicateTransactionValues
+} from "@/lib/transactionDuplicate";
 
 function movementLogField(raw: unknown, field: string) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "";
@@ -103,6 +107,10 @@ async function postHandler(request: Request) {
     const plantCode = input.plantCode.toUpperCase();
     if (!mongoose.Types.ObjectId.isValid(input.stackCardId)) throw new Error("Select a valid Stack Card.");
     const binTransfer = isBinToBinTransfer(input.transitType);
+    const checkDuplicate = shouldCheckTransactionDuplicate({
+      type: input.type, transitType: input.transitType,
+      truckNo: input.truckNo, documentNo: input.documentNo
+    });
     if (input.type === "INWARD" && binTransfer) {
       throw new Error("Select a completed Outward transfer in Pending BIN Transfers to record this Inward.");
     }
@@ -116,7 +124,8 @@ async function postHandler(request: Request) {
     await connectDB();
     const lockIds = Array.from(new Set([
       input.stackCardId,
-      ...input.destinationAllocations.map(allocation => allocation.destinationStackCardId)
+      ...input.destinationAllocations.map(allocation => allocation.destinationStackCardId),
+      ...(checkDuplicate ? [transactionDuplicateLockKey(input.type, plantCode, input.binNo)] : [])
     ])).sort();
     await Promise.all(lockIds.map(initializeStockLock));
     const session = await mongoose.startSession();
@@ -147,6 +156,28 @@ async function postHandler(request: Request) {
           if (!sameRequest) throw new Error("This transaction submission ID has already been used.");
           created = existing;
           return;
+        }
+        if (checkDuplicate) {
+          const duplicateValues: DuplicateTransactionValues = {
+            type: input.type,
+            plantCode,
+            binNo: stackCard.binNo,
+            truckNo: input.truckNo,
+            documentNo: input.documentNo,
+            qty: input.qty
+          };
+          const candidates = await Transaction.find({
+            type: input.type,
+            plantCode,
+            binNo: stackCard.binNo,
+            qty: input.qty,
+            isDeleted: { $ne: true }
+          }).select("_id type plantCode binNo truckNo documentNo qty dateTime createdBy.fullName")
+            .sort({ dateTime: 1, _id: 1 }).session(session).lean();
+          const duplicate = candidates.find(candidate =>
+            matchesDuplicateTransaction(candidate, duplicateValues)
+          );
+          if (duplicate) throw new Error(duplicateTransactionMessage(duplicate));
         }
         if (input.dateTime < stackCard.openingDateTime) throw new Error("Transaction date cannot be before the Stack Card opening date-time.");
         const material = await Material.findOne({ _id: stackCard.materialId, ...materialPlantFilter(plantCode), active: true }).session(session);

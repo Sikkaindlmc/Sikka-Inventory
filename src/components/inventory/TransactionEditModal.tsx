@@ -36,7 +36,7 @@ export default function TransactionEditModal({ transaction, onClose, onSaved }: 
   const currentMaterialId = currentMaterial?._id || (typeof transaction.materialId === "string" ? transaction.materialId : "");
   const [values, setValues] = useState({
     binNo: transaction.binNo,
-    stackCardId: transaction.stackCardId || "",
+    stackCardId: "",
     dateTime: localDateTime(transaction.dateTime),
     qty: String(transaction.qty),
     transitType: transaction.transitType || "",
@@ -70,7 +70,6 @@ export default function TransactionEditModal({ transaction, onClose, onSaved }: 
     : null;
   const { data: cardData, error: cardError, isLoading: cardsLoading } = useSWR<CardResult>(cardKey, fetcher);
   const cards = cardData?.items || [];
-  const categoryCards = cards.filter(card => card.category === transaction.category);
   const selectedCard = cards.find(card => card._id === values.stackCardId);
   const selectedMaterial = selectedCard && typeof selectedCard.materialId === "object" ? selectedCard.materialId : currentMaterial;
   const selectedStackCardId = selectedCard?._id || "";
@@ -96,14 +95,12 @@ export default function TransactionEditModal({ transaction, onClose, onSaved }: 
     }
   }, [transferEditData, transferEditKey]);
   useEffect(() => {
-    if (cards.length && !values.stackCardId) {
-      const matching = cards.find(card =>
-        card.category === transaction.category &&
-        String(typeof card.materialId === "object" ? card.materialId._id : card.materialId) === currentMaterialId
-      );
-      if (matching) setValues(current => ({ ...current, stackCardId: matching._id }));
-    }
-  }, [cards, currentMaterialId, transaction.category, values.stackCardId]);
+    if (cardsLoading || cardError || cards.some(card => card._id === values.stackCardId)) return;
+    const matching = cards.find(card =>
+      String(typeof card.materialId === "object" ? card.materialId._id : card.materialId) === currentMaterialId
+    );
+    if (matching) setValues(current => ({ ...current, stackCardId: matching._id }));
+  }, [cardError, cards, cardsLoading, currentMaterialId, values.stackCardId]);
   const transitTypesKey = transaction.type !== "OPENING" && selectedMaterial
     ? `/api/transit-types?for=inventory&plantCode=${encodeURIComponent(transaction.plantCode)}&materialId=${encodeURIComponent(selectedMaterial._id)}&inventoryType=${transaction.type}`
     : null;
@@ -260,16 +257,16 @@ export default function TransactionEditModal({ transaction, onClose, onSaved }: 
         {binError && <p role="alert" className="mt-1 text-xs text-red-600">{binError.message}</p>}
       </Field>
       <Field label="Material" required>
-        <select required disabled={!values.binNo || cardsLoading || Boolean(cardError) || !categoryCards.length} value={values.stackCardId}
+        <select required disabled={!values.binNo || cardsLoading || Boolean(cardError) || !cards.length} value={values.stackCardId}
           onChange={event => { setQuantityChanged(false); setValues(current => ({ ...current, stackCardId: event.target.value })); }} className={selectClass}>
           <option value="">{cardsLoading ? t("Loading Stack Cards…") : t("Select material")}</option>
-          {categoryCards.map(card => {
+          {cards.map(card => {
             const material = typeof card.materialId === "object" ? card.materialId : null;
             return <option key={card._id} value={card._id}>{material?.materialCode || ""} · {material?.materialName || t("Material")}</option>;
           })}
         </select>
         {cardError && <p role="alert" className="mt-1 text-xs text-red-600">{cardError.message}</p>}
-        {!cardsLoading && !cardError && values.binNo && !categoryCards.length &&
+        {!cardsLoading && !cardError && values.binNo && !cards.length &&
           <p role="status" className="mt-1 text-xs text-amber-700">{t("No matching Stack Card found.")}</p>}
       </Field>
       <Field label="Date and time" required>

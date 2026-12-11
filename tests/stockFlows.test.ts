@@ -25,6 +25,10 @@ import {
 import { formatStackCardPageSerial, parseStackCardPageRange, splitStackCardRows, STACK_CARD_ROWS_PER_PAGE, stackCardPageCount } from "../src/lib/stackCardLayout";
 import { buildStackCardDisplayRows, formatStackCardWeightMT, STACK_CARD_COLUMNS } from "../src/lib/stackCardDisplayRows";
 import { stackCardFileName } from "../src/lib/stackCardFileName";
+import {
+  duplicateTransactionMessage, matchesDuplicateTransaction, shouldCheckTransactionDuplicate,
+  transactionDuplicateLockKey, type DuplicateTransactionValues
+} from "../src/lib/transactionDuplicate";
 import type { StackCardData, Tx } from "../src/types";
 import { normalizePlantCode, plantCodeMatchPattern, stackCardDuplicateFields } from "../src/lib/duplicateValidation";
 import type { SessionUser } from "../src/lib/auth";
@@ -345,6 +349,51 @@ test("movement selection must match the Stack Card plant, BIN, and material", ()
   assert.equal(stackCardMatchesMovementSelection(card, {
     plantCode: "ID20", binNo: "B01", materialId: "abcdef0123456789abcdef01"
   }), false);
+});
+
+test("movement duplicate rules compare the required fields and normalize vehicle and document text", () => {
+  const inward: DuplicateTransactionValues = {
+    type: "INWARD", plantCode: "ID20", binNo: "A04",
+    truckNo: " up12dt8090 ", documentNo: " doc-9001 ", qty: 320
+  };
+  assert.equal(shouldCheckTransactionDuplicate({ ...inward, transitType: "Inward Entry" }), true);
+  assert.equal(shouldCheckTransactionDuplicate({ ...inward, transitType: "BIN to BIN Move" }), false);
+  assert.equal(shouldCheckTransactionDuplicate({ ...inward, documentNo: " ", transitType: "Inward Entry" }), false);
+
+  const matchingInward = { ...inward, truckNo: "UP12DT8090", documentNo: "DOC-9001" };
+  assert.equal(matchesDuplicateTransaction(matchingInward, inward), true);
+  assert.equal(matchesDuplicateTransaction({ ...matchingInward, qty: 321 }, inward), false);
+  assert.equal(matchesDuplicateTransaction({ ...matchingInward, documentNo: "DOC-9002" }, inward), false);
+  assert.equal(matchesDuplicateTransaction({ ...matchingInward, type: "OUTWARD" }, inward), false);
+  assert.equal(matchesDuplicateTransaction({ ...matchingInward, isDeleted: true }, inward), false);
+
+  const outward: DuplicateTransactionValues = { ...inward, type: "OUTWARD" };
+  assert.equal(shouldCheckTransactionDuplicate({ ...outward, transitType: " Dispatch " }), true);
+  assert.equal(shouldCheckTransactionDuplicate({ ...outward, transitType: "Customer Rejection" }), false);
+  assert.equal(
+    transactionDuplicateLockKey("INWARD", " id20 ", " a04 "),
+    transactionDuplicateLockKey("INWARD", "ID20", "A04")
+  );
+  assert.notEqual(
+    transactionDuplicateLockKey("INWARD", "ID20", "A04"),
+    transactionDuplicateLockKey("OUTWARD", "ID20", "A04")
+  );
+});
+
+test("movement duplicate messages use the existing entry's date and stored full name", () => {
+  const dateTime = new Date("2026-03-04T05:06:00.000Z");
+  const existing = {
+    type: "INWARD" as const, plantCode: "ID20", binNo: "A04", truckNo: "UP12DT8090",
+    documentNo: "DOC-9001", qty: 320, dateTime, createdBy: { fullName: "Priya Singh" }
+  };
+  assert.equal(
+    duplicateTransactionMessage(existing),
+    `This entry already taken on ${dateTime.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} by Priya Singh`
+  );
+  assert.equal(
+    duplicateTransactionMessage({ ...existing, type: "OUTWARD" }),
+    `This Outward Entry already taken on ${dateTime.toLocaleDateString("en-IN", { dateStyle: "medium" })} by Priya Singh`
+  );
 });
 
 test("opening deletion groups linked and legacy transactions and counts only other movements", () => {
