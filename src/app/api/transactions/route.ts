@@ -5,15 +5,16 @@ import { apiError, allowedPlantFilter, requireUser } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { BinRange, Material, StackCard, Transaction, TransactionAudit } from "@/lib/models";
 import { movementSchema, stackCardMatchesMovementSelection } from "@/lib/validation";
-import { checkOutwardTimeline, checkOutwardWeightTimeline, movementSign, movementWeightKg } from "@/lib/stockCalc";
+import { checkOutwardTimeline, checkOutwardWeightTimeline } from "@/lib/stockCalc";
 import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
 import { INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, normalizeTransitType } from "@/lib/transitType";
 import { findConfiguredTransitType, transitTypeConfigurationError } from "@/lib/transitTypeConfiguration";
 import { materialPlantFilter } from "@/lib/materialPlants";
 import { withApiResponse } from "@/lib/apiResponse";
 import { associatedTransactionFilter } from "@/lib/transactionDeletion";
-import { allocateTransferWeight, calculateBinTransfer, transferDocumentLabel, validateBinTransferAllocations } from "@/lib/binTransfer";
+import { allocateTransferWeight, assertTransferWeightAvailable, calculateBinTransfer, transferDocumentLabel, validateBinTransferAllocations } from "@/lib/binTransfer";
 import type { StackCardRecord } from "@/models/StackCard";
+import { getStackCardAvailability } from "@/lib/stackCardAvailability";
 
 function movementLogField(raw: unknown, field: string) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "";
@@ -43,27 +44,6 @@ function logMovementFailure(request: Request, raw: unknown, error: unknown) {
     transitType: movementLogField(raw, "transitType"),
     stack: redactMovementError(error)
   });
-}
-
-async function currentBalance(filter: Record<string, unknown>, session?: mongoose.ClientSession) {
-  const [result] = await Transaction.aggregate([
-    { $match: { ...filter, isDeleted: { $ne: true } } },
-    { $group: { _id: null, balance: { $sum: { $cond: [{ $in: ["$type", ["OPENING", "INWARD"]] }, { $ifNull: ["$balanceQtyDelta", "$qty"] }, { $multiply: [{ $ifNull: ["$balanceQtyDelta", "$qty"] }, -1] }] } } } }
-  ]).session(session || null);
-  return result?.balance || 0;
-}
-
-async function currentWeightBalanceKg(
-  filter: Record<string, unknown>,
-  qtyType: string,
-  packWeightKg: number,
-  session: mongoose.ClientSession
-) {
-  const rows = await Transaction.find({ ...filter, isDeleted: { $ne: true } })
-    .select("type qty weightKg shortageKg isDeleted").session(session).lean();
-  return rows.reduce((total, transaction) => {
-    return total + movementWeightKg(transaction, qtyType, packWeightKg) * movementSign(transaction.type);
-  }, 0);
 }
 
 async function getHandler(request: Request) {
@@ -132,9 +112,6 @@ async function postHandler(request: Request) {
     if (input.type === "OUTWARD" && !binTransfer && input.destinationAllocations.length) {
       throw new Error("Destination BIN allocations are only valid for a BIN to BIN Outward.");
     }
-    if (binTransfer && input.type === "OUTWARD") {
-      validateBinTransferAllocations(input.qty, input.destinationAllocations);
-    }
     if (user.role !== "admin" && !user.accessPlants.includes(plantCode)) throw new Error("FORBIDDEN");
     await connectDB();
     const lockIds = Array.from(new Set([
@@ -174,10 +151,11 @@ async function postHandler(request: Request) {
         if (input.dateTime < stackCard.openingDateTime) throw new Error("Transaction date cannot be before the Stack Card opening date-time.");
         const material = await Material.findOne({ _id: stackCard.materialId, ...materialPlantFilter(plantCode), active: true }).session(session);
         if (!material) throw new Error("The Stack Card material is not active for this plant.");
-        const transferAccounting = binTransfer && input.type === "OUTWARD"
+        let transferAccounting = binTransfer && input.type === "OUTWARD"
           ? calculateBinTransfer(input.qty, input.shortageKg, material.qtyType, material.packWeight)
           : null;
         if (transferAccounting) {
+          validateBinTransferAllocations(transferAccounting.moveQty, input.destinationAllocations);
           const sourceRange = await BinRange.exists({
             plantCode, prefix: stackCard.binPrefix, active: true,
             fromSequence: { $lte: stackCard.binSequence }, toSequence: { $gte: stackCard.binSequence }
@@ -232,9 +210,16 @@ async function postHandler(request: Request) {
           binSequence: stackCard.binSequence, materialId: material._id, category: stackCard.category
         };
         if (input.type === "OUTWARD") {
-          const balance = await currentBalance({ ...base, dateTime: { $lt: input.dateTime } }, session);
+          const availability = await getStackCardAvailability(
+            stackCard._id, allowedPlantFilter(user, plantCode), material.qtyType, material.packWeight, input.dateTime, session
+          );
+          const balance = availability.available;
           if (balance < 0) throw new Error("This stock balance is negative; review back-dated transactions first.");
-          const laterTransactions = await Transaction.find({ ...base, dateTime: { $gte: input.dateTime }, isDeleted: { $ne: true } }).sort({ dateTime: 1, _id: 1 }).session(session).lean();
+          const laterTransactions = await Transaction.find({ ...base, dateTime: { $gt: input.dateTime }, isDeleted: { $ne: true } }).sort({ dateTime: 1, _id: 1 }).session(session).lean();
+          const balanceWeightKg = availability.availableWeightKg;
+          if (transferAccounting) {
+            assertTransferWeightAvailable(transferAccounting.grossWeightKg, balanceWeightKg);
+          }
           const movement = {
             _id: newTransactionId, type: input.type, dateTime: input.dateTime, qty: input.qty,
             ...(transferAccounting ? {
@@ -249,23 +234,16 @@ async function postHandler(request: Request) {
           try { checkOutwardTimeline(balance, timeline, newTransactionId); }
           catch { throw new Error(INVALID_OUTWARD_QUANTITY); }
           if (transferAccounting) {
-            const balanceWeightKg = await currentWeightBalanceKg(
-              { ...base, dateTime: { $lt: input.dateTime } }, material.qtyType, material.packWeight, session
+            checkOutwardWeightTimeline(
+              balanceWeightKg, timeline, newTransactionId,
+              material.qtyType, material.packWeight
             );
-            try {
-              checkOutwardWeightTimeline(
-                balanceWeightKg, [...laterTransactions, movement], newTransactionId,
-                material.qtyType, material.packWeight
-              );
-            } catch {
-              throw new Error("The transfer's gross weight exceeds the available source BIN weight.");
-            }
           }
         }
         const { destinationAllocations, shortageKg, ...transactionInput } = input;
         const destinationById = new Map(destinationCards.map(card => [String(card._id), card]));
         const allocatedWeights = transferAccounting
-          ? allocateTransferWeight(transferAccounting.netWeightKg, input.qty, destinationAllocations)
+          ? allocateTransferWeight(transferAccounting.netWeightKg, transferAccounting.moveQty, destinationAllocations)
           : [];
         const destinationSummary = allocatedWeights.map(allocation => {
           const destination = destinationById.get(allocation.destinationStackCardId);
@@ -273,7 +251,7 @@ async function postHandler(request: Request) {
           return { binNo: destination.binNo, qty: allocation.qty };
         });
         const transferDocumentNo = transferAccounting
-          ? transferDocumentLabel(destinationSummary, destinationAllocations.length ? 0 : input.qty)
+          ? transferDocumentLabel(destinationSummary, destinationAllocations.length ? 0 : transferAccounting.moveQty)
           : transactionInput.documentNo;
         const [transaction] = await Transaction.create([{
           ...transactionInput, plantCode, stackCardId: stackCard._id, binNo: stackCard.binNo,
@@ -283,6 +261,7 @@ async function postHandler(request: Request) {
             balanceQtyDelta: transferAccounting.balanceQtyDelta,
             weightKg: transferAccounting.netWeightKg,
             shortageKg,
+            transferMoveQty: transferAccounting.moveQty,
             transferOutwardId: newTransactionId,
             transferInitialAllocations: destinationAllocations.map(allocation => ({
               stackCardId: new mongoose.Types.ObjectId(allocation.destinationStackCardId),

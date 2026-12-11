@@ -4,6 +4,8 @@ export type TransactionRecord = {
   binPrefix: string; binSequence: number; materialId: mongoose.Types.ObjectId;
   category: string; qty: number; balanceQtyDelta?: number; weightKg?: number;
   shortageKg?: number; transferOutwardId?: mongoose.Types.ObjectId;
+  transferMoveQty?: number;
+  transferVehicleNo?: string; transferDocumentNo?: string;
   transferDestinationStackCardId?: mongoose.Types.ObjectId;
   transferInitialAllocations?: { stackCardId: mongoose.Types.ObjectId; qty: number }[];
   transitType?: string; truckNo: string; documentNo: string; remarks: string; dateTime: Date;
@@ -36,6 +38,9 @@ const schema = new Schema<TransactionRecord>({
   weightKg: { type: Number, min: 0 },
   shortageKg: { type: Number, min: 0 },
   transferOutwardId: { type: Schema.Types.ObjectId, ref: "Transaction", index: true },
+  transferMoveQty: { type: Number, min: 0 },
+  transferVehicleNo: { type: String, uppercase: true, default: "" },
+  transferDocumentNo: { type: String, default: "" },
   transferDestinationStackCardId: { type: Schema.Types.ObjectId, ref: "StackCard", index: true },
   transferInitialAllocations: {
     type: [{
@@ -45,7 +50,7 @@ const schema = new Schema<TransactionRecord>({
     default: undefined
   },
   transitType: { type: String, uppercase: true, trim: true },
-  truckNo: { type: String, uppercase: true, default: "" }, documentNo: { type: String, uppercase: true, default: "" },
+  truckNo: { type: String, uppercase: true, default: "" }, documentNo: { type: String, default: "" },
   remarks: { type: String, uppercase: true, default: "" },
   dateTime: { type: Date, required: true },
   createdBy: { userId: { type: Schema.Types.ObjectId, ref: "User", required: true }, fullName: { type: String, required: true } },

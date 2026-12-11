@@ -7,7 +7,7 @@ import { BinRange, CategoryMaster, Material, Plant, StackCard, Transaction } fro
 import { endOfLocalDay } from "@/lib/date";
 import { getLatestCardBalance } from "@/lib/stockCalc";
 import { stockBalanceAccumulators } from "@/lib/stockAggregation";
-import { quantityKg } from "@/lib/weightCalc";
+import { getStackCardAvailability } from "@/lib/stackCardAvailability";
 import { parseBinCode } from "@/lib/binCode";
 import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter, materialPlantsFilter } from "@/lib/materialPlants";
@@ -30,23 +30,18 @@ async function getHandler(request: Request) {
         const stackCard = await StackCard.findById(stackCardId).lean();
         if (!stackCard) throw new Error("Stack Card not found.");
         const asOf = url.searchParams.get("dateTime");
-        const match: Record<string, unknown> = {
-          ...allowedPlantFilter(user, stackCard.plantCode),
-          stackCardId: stackCard._id, isDeleted: { $ne: true }
-        };
-        if (asOf) match.dateTime = { $lte: z.coerce.date().parse(asOf) };
-        const [result] = await Transaction.aggregate([
-          { $match: match },
-          { $group: { _id: null, ...stockBalanceAccumulators() } }
-        ]);
         const material = await Material.findById(stackCard.materialId).select("qtyType packWeight").lean();
         if (!material) throw new Error("Stack Card material not found.");
-        const availableWeightKg = result
-          ? quantityKg(result.weightBalanceQty || 0, material.qtyType, material.packWeight) + (result.explicitWeightKg || 0)
-          : 0;
+        const availability = await getStackCardAvailability(
+          stackCard._id,
+          allowedPlantFilter(user, stackCard.plantCode),
+          material.qtyType,
+          material.packWeight,
+          asOf ? z.coerce.date().parse(asOf) : undefined
+        );
         return NextResponse.json({
-          available: result?.balance || 0,
-          availableWeightKg
+          available: availability.available,
+          availableWeightKg: availability.availableWeightKg
         });
       }
 

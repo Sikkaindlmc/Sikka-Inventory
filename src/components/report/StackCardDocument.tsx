@@ -2,7 +2,7 @@ import React from "react";
 import { Document, Font, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import { StackCardData } from "@/types";
 import { formatStackCardPageSerial, splitStackCardRows, STACK_CARD_ROWS_PER_PAGE } from "@/lib/stackCardLayout";
-import { buildStackCardDisplayRows, STACK_CARD_COLUMNS } from "@/lib/stackCardDisplayRows";
+import { buildStackCardDisplayRows, latestActionFullName, STACK_CARD_COLUMNS } from "@/lib/stackCardDisplayRows";
 
 let registeredKalamFontSource = "";
 
@@ -75,7 +75,7 @@ function PaperRow({ row }: { row?: ReturnType<typeof buildStackCardDisplayRows>[
     row.documentNo,
     row.balance,
     row.weightMT,
-    tx!.createdBy.fullName
+    latestActionFullName(tx!)
   ] : Array.from({ length: STACK_CARD_COLUMNS.length }, () => "");
   return <View style={[styles.row, tx?.isDeleted ? styles.deletedRow : undefined]}>
     {values.map((value, index) => <View key={STACK_CARD_COLUMNS[index].title} style={[styles.cell, { width: STACK_CARD_COLUMNS[index].width }]}>

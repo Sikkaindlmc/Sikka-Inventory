@@ -97,7 +97,7 @@ test("Stack Card and opening transaction models accept zero and reject negative 
   assert.ok(opening.validateSync()?.errors.qty);
 });
 
-test("user-entered model text is uppercased while user names, login IDs and logo data remain unchanged", () => {
+test("user-entered text preserves document case while vehicle and configured fields are normalized", () => {
   const id = new mongoose.Types.ObjectId();
   const plant = new Plant({
     plantCode: "up16", companyName: "Sikka Logistics", companyLogo: "data:image/png;base64,abc",
@@ -146,7 +146,7 @@ test("user-entered model text is uppercased while user names, login IDs and logo
   assert.equal(transaction.category, "GOOD");
   assert.equal(transaction.transitType, "PLANT TO WAREHOUSE");
   assert.equal(transaction.truckNo, "UP16 AB 1234");
-  assert.equal(transaction.documentNo, "DOC-1");
+  assert.equal(transaction.documentNo, "doc-1");
   assert.equal(transaction.remarks, "RECEIVED");
   assert.equal(transaction.createdBy.fullName, "Admin User");
   assert.equal(normalizeQtyType("custom pack"), "CUSTOM PACK");

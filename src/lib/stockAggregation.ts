@@ -1,17 +1,37 @@
+export function stockAvailabilityMatch(
+  stackCardId: unknown,
+  plantFilter: Record<string, unknown>,
+  asOf?: Date
+) {
+  return {
+    ...plantFilter,
+    stackCardId,
+    isDeleted: { $ne: true },
+    ...(asOf ? { dateTime: { $lte: asOf } } : {})
+  };
+}
+
 export function stockBalanceAccumulators() {
   const inbound = { $in: ["$type", ["OPENING", "INWARD"]] };
   const quantity = { $ifNull: ["$balanceQtyDelta", "$qty"] };
   const signedQuantity = { $cond: [inbound, quantity, { $multiply: [quantity, -1] }] };
+  const hasStoredWeight = {
+    $and: [
+      { $ne: [{ $type: "$weightKg" }, "missing"] },
+      { $ne: ["$weightKg", null] },
+      { $ne: ["$weightKg", 0] }
+    ]
+  };
   const signedFallbackWeightQuantity = {
     $cond: [
-      { $eq: [{ $type: "$weightKg" }, "missing"] },
+      { $not: [hasStoredWeight] },
       { $cond: [inbound, "$qty", { $multiply: ["$qty", -1] }] },
       0
     ]
   };
   const signedExplicitWeight = {
     $cond: [
-      { $eq: [{ $type: "$weightKg" }, "missing"] },
+      { $not: [hasStoredWeight] },
       0,
       {
         $cond: [

@@ -7,6 +7,7 @@ import { Material, Tx } from "@/types";
 import Modal from "@/components/common/Modal";
 import Field, { inputClass } from "@/components/common/Field";
 import { useI18n } from "@/i18n";
+import { normalizeDeleteConfirmation } from "@/lib/transactionDeletion";
 
 function getMaterial(transaction: Tx): Material | null {
   return typeof transaction.materialId === "object" ? transaction.materialId : null;
@@ -17,12 +18,12 @@ export default function DeleteTransactionDialog({ transaction, onClose, onDelete
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const material = getMaterial(transaction);
-  const normalizedConfirmation = confirmation.trim();
+  const normalizedConfirmation = normalizeDeleteConfirmation(confirmation);
   async function remove() {
-    if (normalizedConfirmation !== "Delete" || busy) return;
+    if (normalizedConfirmation !== "delete" || busy) return;
     setBusy(true);
     try {
-      const result = await api(`/api/transactions/${encodeURIComponent(transaction._id)}`, "DELETE", { confirmation: normalizedConfirmation });
+      const result = await api(`/api/transactions/${encodeURIComponent(transaction._id)}`, "DELETE", { confirmation: confirmation.trim() });
       const relatedTransactionCount = typeof result.relatedTransactionCount === "number"
         ? result.relatedTransactionCount
         : transaction.relatedTransactionCount || 0;
@@ -35,7 +36,7 @@ export default function DeleteTransactionDialog({ transaction, onClose, onDelete
   }
   return <Modal title={t(transaction.type === "OPENING" ? "Permanently delete transaction?" : "Delete entry?")} subtitle={`${t(transaction.type)} · ${transaction.plantCode} · BIN ${transaction.binNo}`} onClose={onClose} footer={<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
     <button type="button" onClick={onClose} className="min-h-11 rounded-xl border border-line px-5 text-sm font-semibold">{t("Cancel")}</button>
-    <button type="button" disabled={busy || normalizedConfirmation !== "Delete"} onClick={remove} className="min-h-11 rounded-xl bg-red-600 px-5 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-45">{busy ? t("Deleting…") : t("Delete permanently")}</button>
+    <button type="button" disabled={busy || normalizedConfirmation !== "delete"} onClick={remove} className="min-h-11 rounded-xl bg-red-600 px-5 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-45">{busy ? t("Deleting…") : t("Delete permanently")}</button>
   </div>}>
     <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-900">
       <div className="flex items-start gap-3"><AlertTriangle size={20} className="mt-0.5 shrink-0 text-red-600"/><p className="text-sm font-semibold leading-6">{transaction.type === "OPENING"
@@ -51,7 +52,7 @@ export default function DeleteTransactionDialog({ transaction, onClose, onDelete
         <Summary label="Document No." value={transaction.documentNo || "—"}/>
       </dl>
     </div>
-    <Field label="Type Delete to confirm" required><input required value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="off" className={inputClass}/></Field>
+    <Field label="Type Delete to confirm" required><input required value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="off" data-uppercase="off" className={inputClass}/></Field>
   </Modal>;
 }
 

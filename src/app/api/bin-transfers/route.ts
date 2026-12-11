@@ -7,7 +7,7 @@ import { BinRange, Material, StackCard, Transaction, TransactionAudit } from "@/
 import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
 import { isBinToBinTransfer } from "@/lib/transitType";
 import { findConfiguredTransitType, transitTypeConfigurationError } from "@/lib/transitTypeConfiguration";
-import { transferDocumentLabel } from "@/lib/binTransfer";
+import { calculateBinTransfer, transferDocumentLabel } from "@/lib/binTransfer";
 import { withApiResponse } from "@/lib/apiResponse";
 
 const allocationSchema = z.object({
@@ -30,11 +30,60 @@ async function getHandler(request: Request) {
   try {
     const user = await requireUser("inventory");
     const url = new URL(request.url);
-    const view = z.enum(["pending", "destinations"]).parse(url.searchParams.get("view") || "pending");
+    const view = z.enum(["pending", "destinations", "edit"]).parse(url.searchParams.get("view") || "pending");
     const plantCode = (url.searchParams.get("plantCode") || "").trim().toUpperCase();
     if (!plantCode) throw new Error("Choose a plant.");
     const plantFilter = allowedPlantFilter(user, plantCode);
     await connectDB();
+
+    if (view === "edit") {
+      const outwardId = url.searchParams.get("outwardTransactionId") || "";
+      if (!mongoose.Types.ObjectId.isValid(outwardId)) throw new Error("Choose a valid BIN transfer.");
+      const outward = await Transaction.findOne({
+        ...plantFilter, _id: new mongoose.Types.ObjectId(outwardId), type: "OUTWARD"
+      }).select("stackCardId plantCode transitType transferOutwardId transferInitialAllocations").lean();
+      if (!outward) throw new Error("Choose a valid Outward entry.");
+      const requestedSourceId = url.searchParams.get("sourceStackCardId");
+      if (requestedSourceId && !mongoose.Types.ObjectId.isValid(requestedSourceId)) {
+        throw new Error("Choose a valid source Stack Card.");
+      }
+      const source = await StackCard.findById(requestedSourceId || outward.stackCardId).lean();
+      if (!source || source.plantCode !== plantCode) throw new Error("Source Stack Card not found for this plant.");
+      const [ranges, candidates, inwards] = await Promise.all([
+        BinRange.find({ ...plantFilter, plantCode, active: true })
+          .select("plantCode prefix fromSequence toSequence").lean(),
+        StackCard.find({
+          ...plantFilter, plantCode, materialId: source.materialId, _id: { $ne: source._id }
+        }).populate("materialId", "materialCode materialName qtyType packWeight")
+          .sort({ binPrefix: 1, binSequence: 1 }).lean(),
+        Transaction.find({
+          transferOutwardId: outward._id, type: "INWARD", isDeleted: { $ne: true }
+        }).select("stackCardId transferDestinationStackCardId qty").lean()
+      ]);
+      const activeCandidates = candidates.filter(card => isActiveBin(card, ranges));
+      const destinationIds = Array.from(new Set(inwards.map(inward =>
+        String(inward.transferDestinationStackCardId || inward.stackCardId)
+      )));
+      const existingCards = destinationIds.length
+        ? await StackCard.find({ ...plantFilter, _id: { $in: destinationIds } })
+          .populate("materialId", "materialCode materialName qtyType packWeight").lean()
+        : [];
+      const cardById = new Map([...activeCandidates, ...existingCards].map(card => [String(card._id), card]));
+      const allocations = new Map<string, number>();
+      for (const inward of inwards) {
+        const destinationId = String(inward.transferDestinationStackCardId || inward.stackCardId);
+        allocations.set(destinationId, (allocations.get(destinationId) || 0) + inward.qty);
+      }
+      if (!allocations.size && outward.transferInitialAllocations?.length) {
+        for (const allocation of outward.transferInitialAllocations) {
+          allocations.set(String(allocation.stackCardId), allocation.qty);
+        }
+      }
+      return NextResponse.json({
+        items: Array.from(cardById.values()),
+        allocations: Array.from(allocations, ([destinationStackCardId, qty]) => ({ destinationStackCardId, qty }))
+      }, { headers: { "Cache-Control": "no-store, max-age=0" } });
+    }
 
     if (view === "destinations") {
       const sourceStackCardId = url.searchParams.get("sourceStackCardId") || "";
@@ -88,6 +137,11 @@ async function getHandler(request: Request) {
     }
     const outwards = (await Transaction.find(filter).sort({ dateTime: 1, _id: 1 }).lean())
       .filter(transaction => isBinToBinTransfer(transaction.transitType || ""));
+    const materials = outwards.length
+      ? await Material.find({ _id: { $in: outwards.map(outward => outward.materialId) } })
+        .select("_id qtyType packWeight").lean()
+      : [];
+    const materialById = new Map(materials.map(material => [String(material._id), material]));
     const outwardIds = outwards.map(transaction => transaction._id);
     const inwards = outwardIds.length
       ? await Transaction.find({
@@ -103,7 +157,13 @@ async function getHandler(request: Request) {
     }
     const items = outwards.flatMap(outward => {
       const allocatedQty = assignedByOutward.get(String(outward._id)) || 0;
-      const pendingQty = Math.max(0, outward.qty - allocatedQty);
+      const material = materialById.get(String(outward.materialId));
+      const moveQty = typeof outward.transferMoveQty === "number"
+        ? outward.transferMoveQty
+        : material
+          ? calculateBinTransfer(outward.qty, outward.shortageKg || 0, material.qtyType, material.packWeight).moveQty
+          : outward.qty;
+      const pendingQty = Math.max(0, moveQty - allocatedQty);
       return pendingQty > 1e-8 ? [{
         _id: String(outward._id),
         sourceStackCardId: String(outward.stackCardId),
@@ -111,7 +171,7 @@ async function getHandler(request: Request) {
         plantCode: outward.plantCode,
         materialId: String(outward.materialId),
         category: outward.category,
-        qty: outward.qty,
+        qty: moveQty,
         shortageKg: outward.shortageKg || 0,
         allocatedQty,
         pendingQty,
@@ -173,7 +233,7 @@ async function postHandler(request: Request) {
             plantCode: outward.plantCode, materialIds: [outward.materialId],
             inventoryType: "INWARD", transitType: "BIN to BIN Move", session
           }),
-          Material.findById(outward.materialId).select("materialCode").session(session).lean()
+          Material.findById(outward.materialId).select("materialCode qtyType packWeight").session(session).lean()
         ]);
         if (!isActiveBin(destination, ranges)) throw new Error(`Destination BIN ${destination.binNo} is not active for this plant.`);
         if (!inwardTransit) {
@@ -188,7 +248,12 @@ async function postHandler(request: Request) {
           isDeleted: { $ne: true }
         }).session(session);
         const allocatedQty = existingInwards.reduce((total, transaction) => total + transaction.qty, 0);
-        const pendingQty = Math.max(0, outward.qty - allocatedQty);
+        const moveQty = typeof outward.transferMoveQty === "number"
+          ? outward.transferMoveQty
+          : material
+            ? calculateBinTransfer(outward.qty, outward.shortageKg || 0, material.qtyType, material.packWeight).moveQty
+            : outward.qty;
+        const pendingQty = Math.max(0, moveQty - allocatedQty);
         if (input.qty - pendingQty > 1e-8) {
           throw new Error(`Inward quantity exceeds the pending transfer quantity (${pendingQty}).`);
         }
@@ -203,7 +268,7 @@ async function postHandler(request: Request) {
           total + (transaction.weightKg || 0), 0);
         const weightKg = Math.abs(input.qty - pendingQty) < 1e-8
           ? Math.max(0, transferWeightKg - previousWeightKg)
-          : transferWeightKg * input.qty / outward.qty;
+          : transferWeightKg * input.qty / moveQty;
         const inwardId = new mongoose.Types.ObjectId(input.requestId);
         const [inward] = await Transaction.create([{
           _id: inwardId,

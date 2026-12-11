@@ -10,6 +10,7 @@ import EmptyState from "@/components/common/EmptyState";
 import DeleteTransactionDialog from "@/components/inventory/DeleteTransactionDialog";
 import EntryUpdateEditDialog from "@/components/inventory/EntryUpdateEditDialog";
 import { useI18n } from "@/i18n";
+import { isBinTransferDestination } from "@/lib/transactionDeletion";
 
 type EntryResult = { items: Tx[]; page: number; pages: number; total: number };
 type BinResult = { bins: string[] };
@@ -170,7 +171,7 @@ export default function EntryUpdateDialog({
                         <td className="px-3 py-2">
                           {!entry.isDeleted ? <div className="flex items-center justify-end gap-1">
                             <button type="button" onClick={() => setEditing(entry)} aria-label={t("Edit {type} entry", { type: t(entry.type) })} className="grid h-9 w-9 place-items-center rounded-lg border border-line hover:bg-canvas"><Pencil size={14}/></button>
-                            <button type="button" onClick={() => setDeleting(entry)} aria-label={t("Delete {type} entry", { type: t(entry.type) })} className="grid h-9 w-9 place-items-center rounded-lg border border-line text-red-600 hover:bg-red-50"><Trash2 size={14}/></button>
+                            {user.role === "admin" && !isBinTransferDestination(entry) && <button type="button" onClick={() => setDeleting(entry)} aria-label={t("Delete {type} entry", { type: t(entry.type) })} className="grid h-9 w-9 place-items-center rounded-lg border border-line text-red-600 hover:bg-red-50"><Trash2 size={14}/></button>}
                           </div> : <span className="block text-right text-slate-300">—</span>}
                         </td>
                       </tr>;

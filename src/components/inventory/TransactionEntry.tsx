@@ -145,10 +145,6 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   const selectedPendingTransfer = pendingTransfers.find(item => item._id === transferOutwardId);
   const allocationTotal = destinationAllocations.reduce((total, item) => total + (Number(item.qty) || 0), 0);
   const transferQty = Number(values.qty);
-  const allocationComplete = destinationAllocations.length === 0 || (
-    destinationAllocations.every(item => item.destinationStackCardId && Number.isFinite(Number(item.qty)) && Number(item.qty) > 0) &&
-    Math.abs(allocationTotal - transferQty) < 1e-8
-  );
   const transferAccounting = (() => {
     if (type !== "OUTWARD" || !binTransfer || !selectedCard || !Number.isFinite(transferQty) || transferQty <= 0) return null;
     try {
@@ -167,6 +163,30 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
       return error instanceof Error ? error.message : t("Invalid shortage.");
     }
   })();
+  const transferMoveQty = transferAccounting?.moveQty || 0;
+  const transferWeightInsufficient = Boolean(
+    transferAccounting && transferAccounting.grossWeightKg > availableWeightKg + 1e-8
+  );
+  const allocationComplete = destinationAllocations.length > 0 && (
+    destinationAllocations.every(item => item.destinationStackCardId && Number.isFinite(Number(item.qty)) &&
+      Number(item.qty) > 0 && Number(item.qty) <= transferMoveQty) &&
+    Math.abs(allocationTotal - transferMoveQty) < 1e-8
+  );
+  const previousTransferMoveQty = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!binTransfer || type !== "OUTWARD" || transferMoveQty <= 0) {
+      previousTransferMoveQty.current = null;
+      return;
+    }
+    const previousMoveQty = previousTransferMoveQty.current;
+    if (previousMoveQty !== null && previousMoveQty !== transferMoveQty) {
+      setDestinationAllocations(current => current.length === 1 && Number(current[0].qty) === previousMoveQty
+        ? [{ ...current[0], qty: String(transferMoveQty) }]
+        : current);
+    }
+    previousTransferMoveQty.current = transferMoveQty;
+  }, [binTransfer, transferMoveQty, type]);
 
   useEffect(() => {
     if (plants.length === 1 && !values.plantCode) set("plantCode", plants[0].plantCode);
@@ -184,6 +204,23 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
     else if (values.stackCardId && !stackCards.some(card => card._id === values.stackCardId)) set("stackCardId", "");
   }, [stackCards, values.stackCardId]);
   useEffect(() => {
+    if (
+      type !== "OPENING" &&
+      transitTypes.length === 1 &&
+      !values.transitType
+    ) {
+      set("transitType", transitTypes[0].transitType);
+    } else if (
+      type !== "OPENING" &&
+      values.transitType &&
+      !transitTypes.some(option =>
+        normalizeTransitType(option.transitType) === normalizeTransitType(values.transitType)
+      )
+    ) {
+      set("transitType", "");
+    }
+  }, [transitTypes, type, values.transitType]);
+  useEffect(() => {
     setDestinationAllocations([]);
     setTransferOutwardId("");
   }, [values.stackCardId]);
@@ -197,7 +234,10 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
 
   function addDestinationAllocation() {
     requestId.current = "";
-    setDestinationAllocations(current => [...current, { destinationStackCardId: "", qty: "" }]);
+    setDestinationAllocations(current => [
+      ...current,
+      { destinationStackCardId: "", qty: current.length === 0 && transferMoveQty > 0 ? String(transferMoveQty) : "" }
+    ]);
   }
 
   function removeDestinationAllocation(index: number) {
@@ -223,7 +263,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
         return;
       }
       if (type === "OUTWARD" && binTransfer && !allocationComplete) {
-        toast.error(t("Destination allocations must exactly match the Outward quantity."));
+        toast.error(t("Destination allocations must exactly match the Move Qty."));
         return;
       }
       if (type === "INWARD" && binTransfer &&
@@ -302,6 +342,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
     (type === "OPENING" || (configuredTransitType && Number.isFinite(movementQuantity) && movementQuantity > 0)) &&
     !busy &&
     !(type === "OUTWARD" && (transferAccounting?.balanceQtyDelta ?? Number(values.qty)) > available) &&
+    !(type === "OUTWARD" && binTransfer && transferWeightInsufficient) &&
     !(type === "OUTWARD" && binTransfer && (!transferAccounting || Boolean(transferAccountingError) || !allocationComplete)) &&
     !(type === "INWARD" && binTransfer && (!selectedPendingTransfer || Number(values.qty) > (selectedPendingTransfer?.pendingQty || 0)));
   const footer = <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -447,8 +488,13 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
               {destinationCards.filter(card => !usedElsewhere.has(card._id) || card._id === allocation.destinationStackCardId)
                 .map(card => <option key={card._id} value={card._id}>{card.binNo}</option>)}
             </select></Field>
-            <Field label={`Move Qty (${selectedQtyType || ""})`} required><input required type="number" min="0.001" step="any" value={allocation.qty}
-              onChange={event => updateDestinationAllocation(index, { qty: event.target.value })} className={inputClass}/></Field>
+            <Field label={`Move Qty (${selectedQtyType || ""})`} required><input required type="number" min="0.001" max={transferMoveQty || undefined} step="any" value={allocation.qty}
+              onChange={event => {
+                const value = event.target.value;
+                updateDestinationAllocation(index, {
+                  qty: value && Number(value) > transferMoveQty ? String(transferMoveQty) : value
+                });
+              }} className={inputClass}/></Field>
             <button type="button" onClick={() => removeDestinationAllocation(index)} aria-label={t("Remove destination")}
               className="grid h-11 w-11 place-items-center self-end rounded-lg border border-line text-red-600"><Trash2 size={16}/></button>
           </div>;
@@ -456,15 +502,22 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
         <div className="flex flex-wrap justify-between gap-2 rounded-lg bg-canvas px-3 py-2 text-xs">
           <span>{t("Total Outward Qty")}: <strong>{fmt(transferQty || 0)} {selectedQtyType || ""}</strong></span>
           <span>{t("Total Allocated")}: <strong>{fmt(allocationTotal)} {selectedQtyType || ""}</strong></span>
-          <span>{t("Remaining")}: <strong>{fmt(Math.max(0, (transferQty || 0) - allocationTotal))} {selectedQtyType || ""}</strong></span>
+          <span>{t("Remaining")}: <strong>{fmt(Math.max(0, transferMoveQty - allocationTotal))} {selectedQtyType || ""}</strong></span>
         </div>
-        {destinationAllocations.length > 0 && !allocationComplete && <p role="alert" className="text-xs font-medium text-red-700">{t("Destination allocations must exactly match the Outward quantity.")}</p>}
-        {destinationAllocations.length === 0 && <p role="status" className="text-xs text-amber-700">{t("This transfer will remain pending until its destination BIN quantities are assigned through Inward.")}</p>}
+        {destinationAllocations.length > 0 && !allocationComplete && <p role="alert" className="text-xs font-medium text-red-700">{t("Destination allocations must exactly match the Move Qty.")}</p>}
+        {destinationAllocations.length === 0 && <p role="status" className="text-xs text-amber-700">{t("Add at least one destination BIN and allocate the Move Qty.")}</p>}
       </section>}
       {hasInvalidMovementQuantity
         ? <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">{t(type === "INWARD" ? INVALID_INWARD_QUANTITY : INVALID_OUTWARD_QUANTITY)}</p>
         : type === "OUTWARD" && (transferAccounting?.balanceQtyDelta ?? movementQuantity) > available && values.qty && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">{t(INVALID_OUTWARD_QUANTITY)}</p>}
       {transferAccountingError && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{t(transferAccountingError)}</p>}
+      {type === "OUTWARD" && binTransfer && transferWeightInsufficient &&
+        <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">
+          {t("Insufficient source BIN weight: {required} KG required, {available} KG available.", {
+            required: fmt(transferAccounting?.grossWeightKg || 0),
+            available: fmt(availableWeightKg)
+          })}
+        </p>}
       {!materials.length && values.plantCode && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{t("No active materials are set up for this plant.")}</p>}
       {type === "OPENING" && !ranges.length && values.plantCode && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{t("No BIN ranges are set up for this plant.")}</p>}
     </form>

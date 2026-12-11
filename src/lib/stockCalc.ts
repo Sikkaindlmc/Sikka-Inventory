@@ -13,8 +13,11 @@ export function movementQuantity(transaction: StockMovement) {
   return transaction.balanceQtyDelta ?? transaction.qty;
 }
 export function movementWeightKg(transaction: StockMovement, qtyType: string, packWeightKg: number) {
-  const hasExplicitWeight = transaction.weightKg !== undefined;
-  const weightKg = transaction.weightKg ?? quantityWeightKg(transaction.qty, qtyType, packWeightKg);
+  const explicitWeightKg = transaction.weightKg;
+  const hasExplicitWeight = explicitWeightKg !== undefined && explicitWeightKg !== 0;
+  const weightKg = hasExplicitWeight
+    ? explicitWeightKg
+    : quantityWeightKg(transaction.qty, qtyType, packWeightKg);
   return weightKg + (transaction.type === "OUTWARD" && hasExplicitWeight ? transaction.shortageKg || 0 : 0);
 }
 export function calculateRunningBalance<T extends StockMovement>(transactions: T[], openingBalance = 0) {

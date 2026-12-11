@@ -5,7 +5,7 @@ import { ObjectId } from "mongodb";
 import { renderToBuffer } from "@react-pdf/renderer";
 import StackCardDocument, { registerStackCardFont } from "../src/components/report/StackCardDocument";
 import { calculateRunningBalance, calculateRunningWeight, categoryTotals, checkOutwardTimeline, checkOutwardWeightTimeline, getLatestCardBalance, getStackCardWeight, negativeBalanceDate } from "../src/lib/stockCalc";
-import { allocateTransferWeight, calculateBinTransfer, validateBinTransferAllocations } from "../src/lib/binTransfer";
+import { allocateTransferWeight, assertTransferWeightAvailable, calculateBinTransfer, validateBinTransferAllocations } from "../src/lib/binTransfer";
 import { convertQuantity, weightMT } from "../src/lib/weightCalc";
 import { parsePackWeightKg } from "../src/lib/packWeight";
 import { isMaterialAssignedToPlant, materialPlantCodes } from "../src/lib/materialPlants";
@@ -19,16 +19,17 @@ import { uniquePlantCategoryOptions } from "../src/lib/plantCategoryOptions";
 import { groupTransitTypeRecords, transitTypeGroupMatchesSearch } from "../src/lib/transitTypeGroups";
 import { partitionTransitTypeBatch } from "../src/lib/transitTypeBatch";
 import {
-  associatedTransactionFilter, assertTransactionDeleteAccess, assertTransactionDeleteAdmin, assertTransactionEditAccess, countRelatedMovements,
-  transactionDeleteConfirmationSchema, transactionLockKey
+  associatedTransactionFilter, assertTransactionDeleteAdmin, assertTransactionEditAccess, countRelatedMovements,
+  isBinTransferDestination, normalizeDeleteConfirmation, transactionDeleteConfirmationSchema, transactionLockKey
 } from "../src/lib/transactionDeletion";
 import { formatStackCardPageSerial, parseStackCardPageRange, splitStackCardRows, STACK_CARD_ROWS_PER_PAGE, stackCardPageCount } from "../src/lib/stackCardLayout";
-import { buildStackCardDisplayRows, STACK_CARD_COLUMNS } from "../src/lib/stackCardDisplayRows";
+import { buildStackCardDisplayRows, formatStackCardWeightMT, STACK_CARD_COLUMNS } from "../src/lib/stackCardDisplayRows";
 import { stackCardFileName } from "../src/lib/stackCardFileName";
 import type { StackCardData, Tx } from "../src/types";
 import { normalizePlantCode, plantCodeMatchPattern, stackCardDuplicateFields } from "../src/lib/duplicateValidation";
 import type { SessionUser } from "../src/lib/auth";
 import { movementSchema, stackCardMatchesMovementSelection } from "../src/lib/validation";
+import { stockAvailabilityMatch } from "../src/lib/stockAggregation";
 import {
   INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, materialIdStrings,
   matchesTransitTypeConfiguration, normalizeTransitType, TRANSIT_TYPES
@@ -47,7 +48,7 @@ test("opening quantity accepts zero and rejects empty, non-numeric and negative 
 
 test("zero opening balance supports inward quantity and weight without negative stock", () => {
   const transactions = [
-    { _id: "opening", type: "OPENING" as const, qty: 0, dateTime: "2026-04-01T10:00:00Z" },
+    { _id: "opening", type: "OPENING" as const, qty: 0, weightKg: 0, dateTime: "2026-04-01T10:00:00Z" },
     { _id: "inward", type: "INWARD" as const, qty: 4, dateTime: "2026-04-02T10:00:00Z" }
   ];
   assert.deepEqual(calculateRunningBalance(transactions).map(row => row.balance), [0, 4]);
@@ -201,7 +202,7 @@ test("Stack Card ledger rows show BIN transfer endpoints, shortage and physical 
   ];
   const displayRows = buildStackCardDisplayRows(rows);
   assert.equal(displayRows[0].transitType, " BIN TO BIN MOVE ");
-  assert.equal(displayRows[0].documentNo, "TO BIN - B02 (5)\nTO BIN - B03 (2)\nPENDING 1");
+  assert.equal(displayRows[0].documentNo, "TO BIN - B02 (5)\nTO BIN - B03 (2)\nPENDING 1\nLoss - 80KG");
   assert.equal(displayRows[0].outward, "5");
   assert.equal(displayRows[0].balance, "14");
   assert.equal(displayRows[0].weightMT, "0.830");
@@ -373,6 +374,10 @@ test("opening deletion groups linked and legacy transactions and counts only oth
 
 test("transaction delete confirmation trims input and rejects incorrect text clearly", () => {
   assert.equal(transactionDeleteConfirmationSchema.parse({ confirmation: " Delete " }).confirmation, "Delete");
+  for (const confirmation of ["delete", "DELETE", "DeLeTe", " delete "]) {
+    assert.equal(transactionDeleteConfirmationSchema.parse({ confirmation }).confirmation, confirmation.trim());
+    assert.equal(normalizeDeleteConfirmation(confirmation), "delete");
+  }
   const invalid = transactionDeleteConfirmationSchema.safeParse({ confirmation: "Wrong" });
   assert.equal(invalid.success, false);
   if (!invalid.success) assert.equal(invalid.error.issues[0].message, "Confirmation text must be Delete.");
@@ -388,13 +393,21 @@ test("Entry Update access is limited to the creator for movement entries", () =>
   const otherMovement = { type: "OUTWARD", createdBy: { userId: "user-2" } };
   const opening = { type: "OPENING", createdBy: { userId: "user-1" } };
   assert.doesNotThrow(() => assertTransactionEditAccess("sub-user", "user-1", ownedMovement));
-  assert.doesNotThrow(() => assertTransactionDeleteAccess("sub-user", "user-1", ownedMovement));
   assert.throws(() => assertTransactionEditAccess("sub-user", "user-1", otherMovement), { message: "FORBIDDEN" });
-  assert.throws(() => assertTransactionDeleteAccess("sub-user", "user-1", otherMovement), { message: "FORBIDDEN" });
   assert.throws(() => assertTransactionEditAccess("sub-user", "user-1", opening), { message: "FORBIDDEN" });
-  assert.throws(() => assertTransactionDeleteAccess("sub-user", "user-1", opening), { message: "FORBIDDEN" });
   assert.doesNotThrow(() => assertTransactionEditAccess("admin", "admin-1", otherMovement));
-  assert.doesNotThrow(() => assertTransactionDeleteAccess("admin", "admin-1", opening));
+  assert.doesNotThrow(() => assertTransactionDeleteAdmin("admin"));
+  assert.throws(() => assertTransactionDeleteAdmin("sub-user"), { message: "FORBIDDEN" });
+});
+
+test("direct deletion is identified for linked BIN transfer destination entries", () => {
+  assert.equal(isBinTransferDestination({
+    type: "INWARD", transitType: " BIN TO BIN MOVE ", transferOutwardId: "outward-1"
+  }), true);
+  assert.equal(isBinTransferDestination({
+    type: "INWARD", transitType: "Supplier", transferOutwardId: "outward-1"
+  }), false);
+  assert.equal(isBinTransferDestination({ type: "OUTWARD", transitType: "BIN TO BIN MOVE", transferOutwardId: "outward-1" }), false);
 });
 
 test("Transit Type duplicate names normalize whitespace and case", () => {
@@ -487,36 +500,126 @@ test("an outward quantity equal to balance is allowed and a larger quantity is r
   );
 });
 
-test("BIN transfer shortage preserves the clarified bag and physical-weight balances", () => {
-  const first = calculateBinTransfer(5, 30, "Bag", 50);
-  const second = calculateBinTransfer(5, 80, "Bag", 50);
-  const belowPackThreshold = calculateBinTransfer(5, 49.99999999, "Bag", 50);
-  const exactPackThreshold = calculateBinTransfer(5, 50, "Bag", 50);
-  assert.deepEqual(first, { grossWeightKg: 250, netWeightKg: 220, balanceQtyDelta: 5 });
-  assert.deepEqual(second, { grossWeightKg: 250, netWeightKg: 170, balanceQtyDelta: 6 });
-  assert.equal(belowPackThreshold.balanceQtyDelta, 5);
-  assert.equal(exactPackThreshold.balanceQtyDelta, 6);
-  assert.throws(() => calculateBinTransfer(5, 251, "Bag", 50), /cannot exceed the gross weight/);
-  const transfer = {
-    _id: "move", type: "OUTWARD" as const, qty: 5, balanceQtyDelta: second.balanceQtyDelta,
-    weightKg: second.netWeightKg, shortageKg: 80, dateTime: "2026-04-02T10:00:00Z"
-  };
-  assert.throws(
-    () => checkOutwardWeightTimeline(249, [transfer], "move", "Bag", 50),
-    /Outward weight exceeds available stock/
-  );
-  const rows = calculateRunningWeight([
-    { _id: "open", type: "OPENING", qty: 20, dateTime: "2026-04-01T10:00:00Z" },
-    transfer
-  ], "Bag", 50);
-  assert.equal(rows.at(-1)?.balanceWeight, 0.75);
-  assert.equal(calculateRunningBalance([
-    { _id: "open", type: "OPENING", qty: 20, dateTime: "2026-04-01T10:00:00Z" },
-    { _id: "move", type: "OUTWARD", qty: 5, balanceQtyDelta: second.balanceQtyDelta, dateTime: "2026-04-02T10:00:00Z" }
-  ]).at(-1)?.balance, 14);
+test("available stock includes transactions at the selected date and excludes later transactions", () => {
+  const asOf = new Date("2026-04-02T10:00:00.000Z");
+  assert.deepEqual(stockAvailabilityMatch("source-card", { plantCode: "ID23" }, asOf), {
+    plantCode: "ID23",
+    stackCardId: "source-card",
+    isDeleted: { $ne: true },
+    dateTime: { $lte: asOf }
+  });
+  assert.equal(checkOutwardTimeline(706, [
+    { _id: "dispatch-180", type: "OUTWARD", qty: 180, dateTime: asOf }
+  ], "dispatch-180"), 526);
+  assert.throws(() => checkOutwardTimeline(706, [
+    { _id: "dispatch-800", type: "OUTWARD", qty: 800, dateTime: asOf }
+  ], "dispatch-800"), /Outward quantity exceeds available stock/);
 });
 
-test("BIN transfer allocations are unique and must sum to the gross Outward quantity", () => {
+test("BIN transfer shortage uses gross source quantity and net destination weight", () => {
+  const exampleA = calculateBinTransfer(10, 20, "Bag", 50);
+  assert.deepEqual(exampleA, { grossWeightKg: 500, netWeightKg: 480, balanceQtyDelta: 10, moveQty: 10 });
+  assert.equal(validateBinTransferAllocations(exampleA.moveQty, [{ destinationStackCardId: "A05", qty: 10 }]), 10);
+  assert.equal(allocateTransferWeight(exampleA.netWeightKg, exampleA.moveQty, [
+    { destinationStackCardId: "A05", qty: 10 }
+  ])[0].weightKg, 480);
+
+  const exampleB = calculateBinTransfer(10, 80, "Bag", 50);
+  assert.deepEqual(exampleB, { grossWeightKg: 500, netWeightKg: 420, balanceQtyDelta: 10, moveQty: 9 });
+  assert.equal(validateBinTransferAllocations(exampleB.moveQty, [{ destinationStackCardId: "A05", qty: 9 }]), 9);
+  assert.equal(allocateTransferWeight(exampleB.netWeightKg, exampleB.moveQty, [
+    { destinationStackCardId: "A05", qty: 9 }
+  ])[0].weightKg, 420);
+  const sourceAfterShortage = {
+    _id: "move", type: "OUTWARD" as const, qty: 10, balanceQtyDelta: exampleB.balanceQtyDelta,
+    weightKg: exampleB.netWeightKg, shortageKg: 80, dateTime: "2026-04-02T10:00:00Z"
+  };
+  assert.equal(checkOutwardWeightTimeline(500, [sourceAfterShortage], "move", "Bag", 50), 0);
+  assert.equal(calculateRunningWeight([
+    { _id: "open", type: "OPENING", qty: 20, dateTime: "2026-04-01T10:00:00Z" },
+    sourceAfterShortage
+  ], "Bag", 50).at(-1)?.balanceWeight, 0.5);
+  assert.equal(calculateRunningBalance([
+    { _id: "open", type: "OPENING", qty: 20, dateTime: "2026-04-01T10:00:00Z" },
+    sourceAfterShortage
+  ]).at(-1)?.balance, 10);
+
+  const belowPackThreshold = calculateBinTransfer(10, 49.99999999, "Bag", 50);
+  const exactPackThreshold = calculateBinTransfer(10, 50, "Bag", 50);
+  assert.equal(belowPackThreshold.moveQty, 10);
+  assert.equal(exactPackThreshold.moveQty, 9);
+  assert.throws(() => calculateBinTransfer(10, 501, "Bag", 50), /cannot exceed the gross weight/);
+});
+
+test("BIN transfer without shortage moves the full gross weight and accepts the 300-bag case", () => {
+  const exampleC = calculateBinTransfer(10, 0, "Bag", 50);
+  assert.deepEqual(exampleC, { grossWeightKg: 500, netWeightKg: 500, balanceQtyDelta: 10, moveQty: 10 });
+  assert.equal(allocateTransferWeight(exampleC.netWeightKg, exampleC.moveQty, [
+    { destinationStackCardId: "A05", qty: 10 }
+  ])[0].weightKg, 500);
+
+  const exampleD = calculateBinTransfer(300, 0, "Bag", 50);
+  assert.deepEqual(exampleD, { grossWeightKg: 15000, netWeightKg: 15000, balanceQtyDelta: 300, moveQty: 300 });
+  assert.equal(checkOutwardWeightTimeline(15000, [{
+    _id: "move", type: "OUTWARD", qty: 300, balanceQtyDelta: exampleD.balanceQtyDelta,
+    weightKg: exampleD.netWeightKg, shortageKg: 0, dateTime: "2026-04-02T10:00:00Z"
+  }], "move", "Bag", 50), 0);
+  assert.doesNotThrow(() => assertTransferWeightAvailable(exampleD.grossWeightKg, 15000));
+  assert.throws(() => assertTransferWeightAvailable(exampleD.grossWeightKg, 14999.9), /15,000 KG required, 14,999\.9 KG available/);
+  assert.equal(allocateTransferWeight(exampleD.netWeightKg, exampleD.moveQty, [
+    { destinationStackCardId: "A05", qty: 300 }
+  ])[0].weightKg, 15000);
+  const sourceWithZeroStoredWeight = calculateRunningWeight([
+    { _id: "opening", type: "OPENING" as const, qty: 300, weightKg: 0, dateTime: "2026-04-01T10:00:00Z" },
+    {
+      _id: "move", type: "OUTWARD" as const, qty: 300, balanceQtyDelta: exampleD.balanceQtyDelta,
+      weightKg: exampleD.netWeightKg, shortageKg: 0, dateTime: "2026-04-02T10:00:00Z"
+    }
+  ], "Bag", 50);
+  assert.equal(sourceWithZeroStoredWeight[0].balanceWeight, 15);
+  assert.equal(sourceWithZeroStoredWeight[1].balanceWeight, 0);
+});
+
+test("BIN transfer origin and destination stock retain KG accuracy and display weights in MT", () => {
+  for (const scenario of [
+    { shortageKg: 20, moveQty: 10, destinationWeightKg: 480, expectedMT: 0.48 },
+    { shortageKg: 80, moveQty: 9, destinationWeightKg: 420, expectedMT: 0.42 },
+    { shortageKg: 0, moveQty: 10, destinationWeightKg: 500, expectedMT: 0.5 }
+  ]) {
+    const transfer = calculateBinTransfer(10, scenario.shortageKg, "Bag", 50);
+    assert.equal(transfer.moveQty, scenario.moveQty);
+    assert.equal(transfer.netWeightKg, scenario.destinationWeightKg);
+    assert.doesNotThrow(() => assertTransferWeightAvailable(transfer.grossWeightKg, 500));
+
+    const originTransactions = [
+      { _id: "opening", type: "OPENING" as const, qty: 10, weightKg: 0, dateTime: "2026-04-01T10:00:00Z" },
+      {
+        _id: "out", type: "OUTWARD" as const, qty: 10, balanceQtyDelta: transfer.balanceQtyDelta,
+        weightKg: transfer.netWeightKg, shortageKg: scenario.shortageKg, dateTime: "2026-04-02T10:00:00Z"
+      }
+    ];
+    const destinationTransactions = [
+      { _id: "opening", type: "OPENING" as const, qty: 0, dateTime: "2026-04-01T10:00:00Z" },
+      {
+        _id: "in", type: "INWARD" as const, qty: scenario.moveQty,
+        weightKg: scenario.destinationWeightKg, dateTime: "2026-04-02T10:00:00Z"
+      }
+    ];
+    const origin = calculateRunningWeight(originTransactions, "Bag", 50);
+    const destination = calculateRunningWeight(destinationTransactions, "Bag", 50);
+    const originQty = calculateRunningBalance(originTransactions);
+    const destinationQty = calculateRunningBalance(destinationTransactions);
+
+    assert.equal(originQty.at(-1)?.balance, 0);
+    assert.equal(origin.at(-1)?.balanceWeight, 0);
+    assert.equal(destinationQty.at(-1)?.balance, scenario.moveQty);
+    assert.equal(destination.at(-1)?.balanceWeight, scenario.expectedMT);
+    assert.equal(formatStackCardWeightMT(destination.at(-1)?.balanceWeight || 0), scenario.expectedMT.toFixed(3));
+  }
+});
+
+test("BIN transfer allocations must uniquely sum to the adjusted Move Qty", () => {
+  assert.throws(() => validateBinTransferAllocations(20, []), /at least one destination/i);
   assert.equal(validateBinTransferAllocations(20, [
     { destinationStackCardId: "B02", qty: 8 },
     { destinationStackCardId: "B03", qty: 7 },
@@ -528,6 +631,9 @@ test("BIN transfer allocations are unique and must sum to the gross Outward quan
   ]), /only once/);
   assert.throws(() => validateBinTransferAllocations(20, [
     { destinationStackCardId: "B02", qty: 8 }
+  ]), /exactly match/);
+  assert.throws(() => validateBinTransferAllocations(9, [
+    { destinationStackCardId: "B02", qty: 10 }
   ]), /exactly match/);
 });
 

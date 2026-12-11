@@ -40,6 +40,10 @@ export function formatStackCardWeightMT(value: number) {
   return Number(value || 0).toFixed(3);
 }
 
+export function latestActionFullName(tx: Tx) {
+  return tx.editedBy?.fullName || tx.createdBy.fullName;
+}
+
 function formatStackCardDocumentNo(tx: Tx) {
   const documentNo = tx.documentNo || "";
   if (!isBinToBinTransfer(tx.transitType || "")) return documentNo;
@@ -53,10 +57,13 @@ function formatStackCardDocumentNo(tx: Tx) {
   const pendingMatch = body.match(/\s*·\s*PENDING\s+(.+)$/i);
   const destinationText = pendingMatch ? body.slice(0, pendingMatch.index).trim() : body;
   const destinations = Array.from(destinationText.matchAll(/([A-Z]*\d+)\s*\(([^()]*)\)/gi));
-  if (!destinations.length) return documentNo;
+  if (!destinations.length) {
+    return tx.shortageKg ? `${documentNo}\nLoss - ${formatStackCardQty(tx.shortageKg)}KG` : documentNo;
+  }
 
   const lines = destinations.map(match => `TO BIN - ${match[1]} (${match[2].trim()})`);
   if (pendingMatch) lines.push(`PENDING ${pendingMatch[1]}`);
+  if (tx.shortageKg) lines.push(`Loss - ${formatStackCardQty(tx.shortageKg)}KG`);
   return lines.join("\n");
 }
 

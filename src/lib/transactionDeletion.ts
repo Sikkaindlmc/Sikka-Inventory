@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isBinToBinTransfer } from "@/lib/transitType";
 
 type TransactionIdentity = {
   stackCardId?: unknown;
@@ -9,8 +10,12 @@ type TransactionIdentity = {
 };
 
 export const transactionDeleteConfirmationSchema = z.object({
-  confirmation: z.string().trim().refine(value => value === "Delete", "Confirmation text must be Delete.")
+  confirmation: z.string().trim().refine(value => normalizeDeleteConfirmation(value) === "delete", "Confirmation text must be Delete.")
 }).strict();
+
+export function normalizeDeleteConfirmation(value: string) {
+  return value.trim().toLowerCase();
+}
 
 export function assertTransactionDeleteAdmin(role: string) {
   if (role !== "admin") throw new Error("FORBIDDEN");
@@ -31,8 +36,14 @@ export function assertTransactionEditAccess(role: string, userId: string, transa
   assertTransactionOwner(role, userId, transaction);
 }
 
-export function assertTransactionDeleteAccess(role: string, userId: string, transaction: TransactionAccessRecord) {
-  assertTransactionOwner(role, userId, transaction);
+export function isBinTransferDestination(transaction: {
+  type: string;
+  transitType?: string;
+  transferOutwardId?: unknown;
+}) {
+  return transaction.type === "INWARD" &&
+    Boolean(transaction.transferOutwardId) &&
+    isBinToBinTransfer(transaction.transitType || "");
 }
 
 export function associatedTransactionFilter(transaction: TransactionIdentity, resolvedStackCardId?: unknown) {

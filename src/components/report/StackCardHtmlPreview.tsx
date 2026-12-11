@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { Download, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { formatStackCardPageSerial, parseStackCardPageRange, splitStackCardRows, stackCardPageCount, STACK_CARD_ROWS_PER_PAGE } from "@/lib/stackCardLayout";
-import { buildStackCardDisplayRows, STACK_CARD_COLUMNS } from "@/lib/stackCardDisplayRows";
+import { buildStackCardDisplayRows, latestActionFullName, STACK_CARD_COLUMNS } from "@/lib/stackCardDisplayRows";
 import { stackCardFileName } from "@/lib/stackCardFileName";
 import { downloadFileFromUrl, usesWebShareForFiles } from "@/lib/webDownloads";
 import { StackCardData } from "@/types";
@@ -211,7 +211,7 @@ export default function StackCardHtmlPreview({ data, downloadUrl, onClose }: Pro
                 const tx = row?.tx;
                 const values = row ? [
                   row.date, row.transitType, row.opening, row.inward, row.outward,
-                  tx.truckNo, row.documentNo, row.balance, row.weightMT, tx.createdBy.fullName
+                  tx.truckNo, row.documentNo, row.balance, row.weightMT, latestActionFullName(tx)
                 ] : Array.from({ length: STACK_CARD_COLUMNS.length }, () => "");
                 return <tr key={tx?._id ?? `${pageIndex}-${rowIndex}`} className={tx?.isDeleted ? "stack-card-preview-row-deleted" : undefined}>
                   {values.map((value, index) => <td key={STACK_CARD_COLUMNS[index].title}>
