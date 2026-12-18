@@ -10,7 +10,7 @@ import Loader from "@/components/common/Loader";
 import EmptyState from "@/components/common/EmptyState";
 import Modal from "@/components/common/Modal";
 import Field from "@/components/common/Field";
-import { normalizeTransitType } from "@/lib/transitType";
+import { CONVERSION_OUTWARD_ONLY_MESSAGE, normalizeTransitType } from "@/lib/transitType";
 import { useI18n } from "@/i18n";
 
 type TransitTypeGroup = { key: string; records: TransitTypeRecord[] };
@@ -92,6 +92,8 @@ function TransitTypeForm({ item, plants, onClose, onSaved }: { item: TransitType
     : [{ id: "1", value: "" }]);
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState(false);
+  const conversionTypeRequiresOutward = form.inventoryType !== "OUTWARD" &&
+    rows.some(row => normalizeTransitType(row.value) === "CONVERSION");
   const nextRowId = useRef(item ? item.records.length + 1 : 2);
   const pendingFocus = useRef<string | null>(null);
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -126,6 +128,9 @@ function TransitTypeForm({ item, plants, onClose, onSaved }: { item: TransitType
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (conversionTypeRequiresOutward) {
+      return;
+    }
     if (!selectedMaterialIds.length) {
       setFormError(t("Select at least one material."));
       return;
@@ -210,7 +215,7 @@ function TransitTypeForm({ item, plants, onClose, onSaved }: { item: TransitType
     const normalized = normalizeTransitType(row.value);
     if (normalized && (rowCounts.get(normalized) || 0) > 1) duplicateRows.add(row.id);
   });
-  const footer = <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><button type="button" onClick={onClose} className="min-h-11 rounded-xl border border-line px-5 text-sm font-semibold">{t("Cancel")}</button><button form="transit-type-form" disabled={busy} className="min-h-11 rounded-xl bg-forest px-6 text-sm font-semibold text-white disabled:opacity-50">{busy ? t("Saving…") : t(item ? "Update" : "Save")}</button></div>;
+  const footer = <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><button type="button" onClick={onClose} className="min-h-11 rounded-xl border border-line px-5 text-sm font-semibold">{t("Cancel")}</button><button form="transit-type-form" disabled={busy || conversionTypeRequiresOutward} className="min-h-11 rounded-xl bg-forest px-6 text-sm font-semibold text-white disabled:opacity-50">{busy ? t("Saving…") : t(item ? "Update" : "Save")}</button></div>;
   return <Modal title={item ? "Edit Transit Types" : "Add Transit Type"} onClose={onClose} footer={footer} wide>
     <form id="transit-type-form" onSubmit={save} className="space-y-4">
       <Field label="Plant" required><select ref={plantSelectRef} required value={form.plantCode} onChange={event => {
@@ -233,6 +238,7 @@ function TransitTypeForm({ item, plants, onClose, onSaved }: { item: TransitType
       {materialError && <p role="alert" className="text-xs text-red-600">{materialError.message}</p>}
       {!materialsLoading && form.plantCode && !materials.length && <p role="status" className="text-xs text-amber-700">{t("No active materials are assigned to this plant.")}</p>}
       <Field label="Inventory Type" required><select ref={inventoryTypeSelectRef} required value={form.inventoryType} onChange={event => setForm(current => ({ ...current, inventoryType: event.target.value as TransitFields["inventoryType"] }))} className={selectClass}><option value="INWARD">{t("Inward")}</option><option value="OUTWARD">{t("Outward")}</option></select></Field>
+      {conversionTypeRequiresOutward && <p role="alert" className="-mt-3 text-xs text-red-600">{t(CONVERSION_OUTWARD_ONLY_MESSAGE)}</p>}
       <section aria-label={t("Transit Types")} className="rounded-xl border border-line p-3 sm:p-4">
         <h3 className="text-xs font-semibold">{t("Transit Types")} <span className="text-red-500">*</span></h3>
         <div className="mt-3 max-h-64 space-y-2 overflow-y-auto pr-1">

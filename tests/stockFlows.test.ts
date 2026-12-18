@@ -35,8 +35,9 @@ import type { SessionUser } from "../src/lib/auth";
 import { movementSchema, stackCardMatchesMovementSelection } from "../src/lib/validation";
 import { stockAvailabilityMatch } from "../src/lib/stockAggregation";
 import {
-  INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, materialIdStrings,
-  matchesTransitTypeConfiguration, normalizeTransitType, TRANSIT_TYPES
+  CONVERSION_OUTWARD_ONLY_MESSAGE, INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY,
+  isBinToBinTransfer, isConversionMaterialAllowed, isConversionTransitType, materialIdStrings, matchesTransitTypeConfiguration,
+  normalizeTransitType, TRANSIT_TYPES, validateTransitTypeInventory
 } from "../src/lib/transitType";
 import { isProfilePhotoMimeType, isProfilePhotoSizeAllowed, MAX_PROFILE_PHOTO_BYTES } from "../src/lib/profileImage";
 import { openingQuantitySchema } from "../src/lib/openingQuantity";
@@ -333,6 +334,40 @@ test("inward and outward movement validation accepts configured transit names an
     [normalized.plantCode, normalized.binNo, normalized.transitType, normalized.truckNo, normalized.documentNo],
     ["PLANT-01", "B01", "PLANT TO WAREHOUSE", "UP16 AB 1234", "DOC-1"]
   );
+});
+
+test("Conversion movement requires valid conversion fields and is Outward only", () => {
+  const base = {
+    plantCode: "plant-01", binNo: "b01", materialId: "0123456789abcdef01234567",
+    stackCardId: "0123456789abcdef01234567", requestId: "abcdef0123456789abcdef01",
+    transitType: "conversion", dateTime: "2026-04-01T10:00:00.000Z", qty: 1
+  };
+  const valid = movementSchema.parse({
+    ...base, type: "OUTWARD", conversionMaterialId: "abcdef0123456789abcdef01",
+    conversionQty: "2.5", conversionBinNo: "b02"
+  });
+  assert.deepEqual(
+    [valid.conversionMaterialId, valid.conversionQty, valid.conversionBinNo],
+    ["abcdef0123456789abcdef01", 2.5, "B02"]
+  );
+  assert.equal(movementSchema.safeParse({ ...base, type: "OUTWARD" }).success, false);
+  assert.equal(movementSchema.safeParse({
+    ...base, type: "OUTWARD", conversionMaterialId: "abcdef0123456789abcdef01",
+    conversionQty: 0, conversionBinNo: "B02"
+  }).success, false);
+  assert.equal(movementSchema.safeParse({ ...base, type: "INWARD" }).success, false);
+  assert.equal(isConversionTransitType(" conversion "), true);
+  assert.equal(isConversionMaterialAllowed("original-id", "original-id"), false);
+  assert.equal(isConversionMaterialAllowed("original-id", "other-id"), true);
+});
+
+test("Conversion transit type is rejected for non-Outward master records", () => {
+  assert.throws(
+    () => validateTransitTypeInventory("INWARD", ["STO", " conversion "]),
+    new RegExp(CONVERSION_OUTWARD_ONLY_MESSAGE)
+  );
+  assert.doesNotThrow(() => validateTransitTypeInventory("OUTWARD", ["Conversion"]));
+  assert.doesNotThrow(() => validateTransitTypeInventory("INWARD", ["STO"]));
 });
 
 test("movement selection must match the Stack Card plant, BIN, and material", () => {

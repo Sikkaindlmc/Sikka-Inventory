@@ -7,7 +7,7 @@ import { BinRange, Material, StackCard, Transaction, TransactionAudit } from "@/
 import { movementSchema, stackCardMatchesMovementSelection } from "@/lib/validation";
 import { checkOutwardTimeline, checkOutwardWeightTimeline } from "@/lib/stockCalc";
 import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
-import { INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, normalizeTransitType } from "@/lib/transitType";
+import { INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, isConversionMaterialAllowed, isConversionTransitType, normalizeTransitType } from "@/lib/transitType";
 import { findConfiguredTransitType, transitTypeConfigurationError } from "@/lib/transitTypeConfiguration";
 import { materialPlantFilter } from "@/lib/materialPlants";
 import { withApiResponse } from "@/lib/apiResponse";
@@ -147,11 +147,16 @@ async function postHandler(request: Request) {
             String(existing.createdBy?.userId || "") === user.id &&
             existing.qty === input.qty && normalizeTransitType(existing.transitType || "") === normalizeTransitType(input.transitType) &&
             existing.dateTime.getTime() === input.dateTime.getTime();
+          const sameConversionRequest = isConversionTransitType(input.transitType)
+            ? String(existing.conversionMaterialId || "") === input.conversionMaterialId &&
+              existing.conversionQty === input.conversionQty &&
+              existing.conversionBinNo === input.conversionBinNo
+            : !existing.conversionMaterialId && existing.conversionQty === undefined && !existing.conversionBinNo;
           const sameTransferRequest = binTransfer && input.type === "OUTWARD" &&
             (existing.shortageKg || 0) === input.shortageKg &&
             JSON.stringify((existing.transferInitialAllocations || []).map(item => [String(item.stackCardId), item.qty])) ===
             JSON.stringify(input.destinationAllocations.map(item => [item.destinationStackCardId, item.qty]));
-          const sameRequest = sameBaseRequest && (binTransfer ? sameTransferRequest :
+          const sameRequest = sameBaseRequest && sameConversionRequest && (binTransfer ? sameTransferRequest :
             existing.truckNo === input.truckNo && existing.documentNo === input.documentNo);
           if (!sameRequest) throw new Error("This transaction submission ID has already been used.");
           created = existing;
@@ -182,6 +187,28 @@ async function postHandler(request: Request) {
         if (input.dateTime < stackCard.openingDateTime) throw new Error("Transaction date cannot be before the Stack Card opening date-time.");
         const material = await Material.findOne({ _id: stackCard.materialId, ...materialPlantFilter(plantCode), active: true }).session(session);
         if (!material) throw new Error("The Stack Card material is not active for this plant.");
+        if (isConversionTransitType(input.transitType)) {
+          if (input.type !== "OUTWARD") {
+            throw new Error("Conversion transit type is allowed only for Outward inventory type.");
+          }
+          if (!isConversionMaterialAllowed(String(material._id), input.conversionMaterialId)) {
+            throw new Error("Conversion material must be different from the original material.");
+          }
+          const conversionMaterial = await Material.findOne({
+            _id: input.conversionMaterialId, ...materialPlantFilter(plantCode), active: true
+          }).select("_id").session(session).lean();
+          if (!conversionMaterial) {
+            throw new Error("Choose an active conversion material assigned to this plant.");
+          }
+          const conversionStackCard = await StackCard.exists({
+            plantCode,
+            binNo: input.conversionBinNo,
+            materialId: conversionMaterial._id
+          }).session(session);
+          if (!conversionStackCard) {
+            throw new Error("Choose a BIN available for the conversion material in this plant.");
+          }
+        }
         let transferAccounting = binTransfer && input.type === "OUTWARD"
           ? calculateBinTransfer(input.qty, input.shortageKg, material.qtyType, material.packWeight)
           : null;

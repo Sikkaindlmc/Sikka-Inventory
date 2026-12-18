@@ -7,6 +7,27 @@ export const TRANSIT_TYPES = [
 
 export type TransitType = string;
 
+export const CONVERSION_OUTWARD_ONLY_MESSAGE =
+  "Conversion transit type is allowed only for Outward inventory type.";
+
+export function isConversionTransitType(transitType: string) {
+  return normalizeTransitType(transitType) === "CONVERSION";
+}
+
+export function isConversionMaterialAllowed(originalMaterialId: string, conversionMaterialId?: string) {
+  if (!conversionMaterialId) return false;
+  return originalMaterialId.toLowerCase() !== conversionMaterialId.toLowerCase();
+}
+
+export function validateTransitTypeInventory(inventoryType: string, transitTypes: string[]) {
+  if (
+    normalizeTransitType(inventoryType) !== "OUTWARD" &&
+    transitTypes.some(isConversionTransitType)
+  ) {
+    throw new Error(CONVERSION_OUTWARD_ONLY_MESSAGE);
+  }
+}
+
 export type TransitTypeConfiguration = {
   plantCode: string;
   materialId: unknown;

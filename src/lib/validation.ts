@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, isInternalTransfer } from "@/lib/transitType";
+import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, isConversionTransitType, isInternalTransfer, normalizeTransitType } from "@/lib/transitType";
 import { normalizeDuplicateValue } from "@/lib/duplicateValidation";
 
 export const loginSchema = z.object({
@@ -16,6 +16,9 @@ const movementInputSchema = z.object({
   requestId: z.string().regex(/^[a-fA-F0-9]{24}$/, "Invalid transaction request."),
   transitType: z.string().trim().min(1).max(100).transform(value => value.toUpperCase()),
   qty: z.unknown(),
+  conversionMaterialId: z.string().regex(/^[a-fA-F0-9]{24}$/).transform(value => value.toLowerCase()).optional(),
+  conversionQty: z.coerce.number().finite().positive().optional(),
+  conversionBinNo: z.string().trim().toUpperCase().regex(/^[A-Z]*[0-9]+$/).optional(),
   shortageKg: z.coerce.number().finite().min(0).optional().default(0),
   destinationAllocations: z.array(z.object({
     destinationStackCardId: z.string().regex(/^[a-fA-F0-9]{24}$/).transform(value => value.toLowerCase()),
@@ -43,6 +46,31 @@ const movementInputSchema = z.object({
       code: z.ZodIssueCode.custom,
       message: "Shortage and destination allocations are only allowed for a BIN to BIN Outward.",
       path: ["transitType"]
+    });
+  }
+  const conversionType = isConversionTransitType(input.transitType);
+  const hasConversionData = Boolean(
+    input.conversionMaterialId || input.conversionQty !== undefined || input.conversionBinNo
+  );
+  if (conversionType && input.type !== "OUTWARD") {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Conversion transit type is allowed only for Outward inventory type.",
+      path: ["transitType"]
+    });
+  }
+  if (conversionType && (!input.conversionMaterialId || !input.conversionQty || !input.conversionBinNo)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Conversion material, quantity, and BIN are required.",
+      path: ["conversionMaterialId"]
+    });
+  }
+  if (hasConversionData && (!conversionType || input.type !== "OUTWARD")) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Conversion details are only valid for Conversion Outward transactions.",
+      path: ["conversionMaterialId"]
     });
   }
 });

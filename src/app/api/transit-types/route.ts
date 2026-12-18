@@ -5,7 +5,7 @@ import { apiError, requireUser } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { Material, Plant, TransitTypeEntry } from "@/lib/models";
 import { materialPlantFilter } from "@/lib/materialPlants";
-import { normalizeTransitType } from "@/lib/transitType";
+import { normalizeTransitType, validateTransitTypeInventory } from "@/lib/transitType";
 import { partitionTransitTypeBatch } from "@/lib/transitTypeBatch";
 import { groupTransitTypeRecords, transitTypeGroupMatchesSearch } from "@/lib/transitTypeGroups";
 import { withApiResponse } from "@/lib/apiResponse";
@@ -131,6 +131,7 @@ async function getHandler(request: Request) {
 }
 
 function prepareRecords(fields: z.infer<typeof sharedFieldsSchema>, names: string[]) {
+  validateTransitTypeInventory(fields.inventoryType, names);
   const transitTypes = names.map(name => name.trim().toUpperCase()).filter(Boolean);
   if (!transitTypes.length) throw new Error("Enter at least one Transit Type.");
   const normalizedNames = transitTypes.map(normalizeTransitType);
@@ -230,6 +231,7 @@ async function createRecords(fields: z.infer<typeof sharedFieldsSchema>, names: 
 }
 
 async function createRecordsForMaterials(input: z.infer<typeof multiCreateBatchSchema>) {
+  validateTransitTypeInventory(input.inventoryType, input.transitTypes);
   const names = input.transitTypes.map(name => name.trim().toUpperCase()).filter(Boolean);
   if (!names.length) throw new Error("Enter at least one Transit Type.");
   const normalizedNames = names.map(normalizeTransitType);

@@ -3,6 +3,7 @@ export type TransactionRecord = {
   type: "OPENING" | "INWARD" | "OUTWARD"; stackCardId: mongoose.Types.ObjectId; plantCode: string; binNo: string;
   binPrefix: string; binSequence: number; materialId: mongoose.Types.ObjectId;
   category: string; qty: number; balanceQtyDelta?: number; weightKg?: number;
+  conversionMaterialId?: mongoose.Types.ObjectId; conversionQty?: number; conversionBinNo?: string;
   shortageKg?: number; transferOutwardId?: mongoose.Types.ObjectId;
   transferMoveQty?: number;
   transferVehicleNo?: string; transferDocumentNo?: string;
@@ -36,6 +37,9 @@ const schema = new Schema<TransactionRecord>({
   category: { type: String, required: true, uppercase: true }, qty: { type: Number, required: true, min: 0 },
   balanceQtyDelta: { type: Number, min: 0 },
   weightKg: { type: Number, min: 0 },
+  conversionMaterialId: { type: Schema.Types.ObjectId, ref: "Material" },
+  conversionQty: { type: Number, min: 0 },
+  conversionBinNo: { type: String, uppercase: true, trim: true },
   shortageKg: { type: Number, min: 0 },
   transferOutwardId: { type: Schema.Types.ObjectId, ref: "Transaction", index: true },
   transferMoveQty: { type: Number, min: 0 },

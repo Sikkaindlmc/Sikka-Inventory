@@ -57,6 +57,10 @@ async function getHandler(request: Request) {
     }
 
     const filter: Record<string, unknown> = { ...allowedPlantFilter(user, plantCode || undefined) };
+    if (materialId) {
+      if (!mongoose.Types.ObjectId.isValid(materialId)) throw new Error("Choose a valid material.");
+      filter.materialId = new mongoose.Types.ObjectId(materialId);
+    }
     if (view === "bins") {
       if (!plantCode) throw new Error("Choose a plant.");
       const bins = await StackCard.distinct("binNo", filter);
@@ -71,10 +75,6 @@ async function getHandler(request: Request) {
       const parsedBin = parseBinCode(binNo);
       filter.binPrefix = parsedBin.prefix;
       filter.binSequence = parsedBin.sequence;
-    }
-    if (materialId) {
-      if (!mongoose.Types.ObjectId.isValid(materialId)) throw new Error("Choose a valid material.");
-      filter.materialId = new mongoose.Types.ObjectId(materialId);
     }
     const paginationRequested = url.searchParams.has("page") || url.searchParams.has("limit");
     const page = z.coerce.number().int().min(1).parse(url.searchParams.get("page") || "1");
