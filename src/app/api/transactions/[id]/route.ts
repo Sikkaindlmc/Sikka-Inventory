@@ -8,7 +8,7 @@ import { isDuplicateKeyError, STACK_CARD_DUPLICATE_MESSAGE, stackCardDuplicateFi
 import { BinRange, Material, Plant, StackCard, Transaction, TransactionAudit } from "@/lib/models";
 import { calculateRunningBalance, calculateRunningWeight, checkOutwardTimeline, negativeBalanceDate, negativeWeightDate } from "@/lib/stockCalc";
 import { acquireStockLock, initializeStockLock } from "@/lib/stockLock";
-import { INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, isInternalTransfer, normalizeTransitType } from "@/lib/transitType";
+import { INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, isConversionTransitType, isInternalTransfer, normalizeTransitType } from "@/lib/transitType";
 import { findConfiguredTransitType, transitTypeConfigurationError } from "@/lib/transitTypeConfiguration";
 import { convertQuantity } from "@/lib/weightCalc";
 import {
@@ -23,7 +23,8 @@ import {
 } from "@/lib/transactionDuplicate";
 import {
   associatedTransactionFilter, assertTransactionDeleteAdmin, assertTransactionEditAccess, countRelatedMovements,
-  isBinTransferDestination, transactionDeleteConfirmationSchema, transactionLockKey
+  isBinTransferDestination, isConversionDestination, isConversionTransaction,
+  transactionDeleteConfirmationSchema, transactionLockKey
 } from "@/lib/transactionDeletion";
 
 type Context = { params: { id: string } };
@@ -70,10 +71,13 @@ async function patchHandler(request: Request, context: Context) {
     if (!mongoose.Types.ObjectId.isValid(context.params.id)) throw new Error("Transaction not found.");
     await connectDB();
     const target = await Transaction.findById(context.params.id)
-      .select("stackCardId type plantCode binNo materialId category createdBy.userId transferOutwardId transferDestinationStackCardId transitType").lean();
+      .select("stackCardId type plantCode binNo materialId category createdBy.userId transferOutwardId transferDestinationStackCardId conversionOutwardId transitType").lean();
     if (!target) throw new Error("Transaction not found.");
     allowedPlantFilter(user, target.plantCode);
     assertTransactionEditAccess(user.role, user.id, target);
+    if (isConversionTransaction(target)) {
+      throw new Error("Conversion transactions cannot be edited. Delete the source Outward and record the conversion again.");
+    }
     const input = editSchema.parse(await request.json());
     if (user.role !== "admin" && "plantCode" in input) {
       throw new Error("FORBIDDEN");
@@ -751,7 +755,7 @@ async function deleteHandler(request: Request, context: Context) {
     if (!mongoose.Types.ObjectId.isValid(context.params.id)) throw new Error("Transaction not found.");
     await connectDB();
     const target = await Transaction.findById(context.params.id)
-      .select("stackCardId plantCode binNo materialId category type transitType createdBy.userId transferOutwardId").lean();
+      .select("stackCardId plantCode binNo materialId category type transitType createdBy.userId transferOutwardId conversionOutwardId").lean();
     if (!target) throw new Error("Transaction not found.");
     allowedPlantFilter(user, target.plantCode);
     const transferParent = target.transferOutwardId
@@ -760,6 +764,9 @@ async function deleteHandler(request: Request, context: Context) {
     if (isBinTransferDestination(target) && transferParent?.type === "OUTWARD" &&
         isBinToBinTransfer(transferParent.transitType || "")) {
       throw new Error("This entry is linked to a BIN to BIN Move. Delete it from the source BIN entry.");
+    }
+    if (isConversionDestination(target)) {
+      throw new Error("This entry is linked to a Conversion. Delete it from the source Outward entry.");
     }
     transactionDeleteConfirmationSchema.parse(await request.json());
     const lockCard = target.stackCardId
@@ -772,11 +779,16 @@ async function deleteHandler(request: Request, context: Context) {
       ? await Transaction.find({ transferOutwardId: target.transferOutwardId, type: "INWARD", isDeleted: { $ne: true } })
         .select("stackCardId").lean()
       : [];
+    const conversionChildren = target.type === "OUTWARD" && isConversionTransitType(target.transitType || "")
+      ? await Transaction.find({ conversionOutwardId: target._id, type: "INWARD", isDeleted: { $ne: true } })
+        .select("stackCardId").lean()
+      : [];
     const lockKeys = Array.from(new Set([
       lockKey,
       ...(target.transferOutwardId ? [String(target.transferOutwardId)] : []),
       ...(transferParent?.stackCardId ? [String(transferParent.stackCardId)] : []),
-      ...transferChildren.map(child => String(child.stackCardId))
+      ...transferChildren.map(child => String(child.stackCardId)),
+      ...conversionChildren.map(child => String(child.stackCardId))
     ])).sort();
     await Promise.all(lockKeys.map(initializeStockLock));
     const session = await mongoose.startSession();
@@ -858,13 +870,19 @@ async function deleteHandler(request: Request, context: Context) {
             transferOutwardId: transaction._id, type: "INWARD", isDeleted: { $ne: true }
           }).session(session)
           : [];
+        const conversionInwards = transaction.type === "OUTWARD" && isConversionTransitType(transaction.transitType || "")
+          ? await Transaction.find({
+            conversionOutwardId: transaction._id, type: "INWARD", isDeleted: { $ne: true }
+          }).session(session)
+          : [];
         const lockedIds = new Set(lockKeys);
-        if (transferInwards.some(inward =>
+        if ([...transferInwards, ...conversionInwards].some(inward =>
           !lockedIds.has(String(inward.transferDestinationStackCardId || inward.stackCardId))
         )) {
-          throw new Error("This transfer changed while deleting. Refresh and retry.");
+          throw new Error("This linked stock movement changed while deleting. Refresh and retry.");
         }
-        const deletedIds = new Set([String(transaction._id), ...transferInwards.map(row => String(row._id))]);
+        const linkedInwards = [...transferInwards, ...conversionInwards];
+        const deletedIds = new Set([String(transaction._id), ...linkedInwards.map(row => String(row._id))]);
         const remaining = associatedTransactions.filter(row => !deletedIds.has(String(row._id)));
         const negativeAt = negativeBalanceDate(remaining);
         if (negativeAt) throw new Error(negativeBalanceMessage(negativeAt));
@@ -872,11 +890,11 @@ async function deleteHandler(request: Request, context: Context) {
           ? negativeWeightDate(remaining, material.qtyType, material.packWeight)
           : null;
         if (negativeWeightAt) throw new Error(`This deletion would make the running stock weight negative on ${new Date(negativeWeightAt).toLocaleDateString("en-GB")}.`);
-        for (const inward of transferInwards) {
+        for (const inward of linkedInwards) {
           const destinationId = inward.transferDestinationStackCardId || inward.stackCardId;
           const destinationCard = await StackCard.findById(destinationId).session(session);
           const destinationMaterial = await Material.findById(inward.materialId).session(session);
-          if (!destinationCard || !destinationMaterial) throw new Error("A destination Stack Card or material is missing.");
+          if (!destinationCard || !destinationMaterial) throw new Error("A linked destination Stack Card or material is missing.");
           const destinationRows = await Transaction.find({ stackCardId: destinationCard._id }).session(session);
           const destinationRemaining = destinationRows.filter(row => !deletedIds.has(String(row._id)));
           const destinationNegativeAt = negativeBalanceDate(destinationRemaining);
@@ -887,14 +905,15 @@ async function deleteHandler(request: Request, context: Context) {
           if (destinationNegativeWeightAt) throw new Error(`Reversing the transfer would make destination BIN ${destinationCard.binNo} weight negative on ${new Date(destinationNegativeWeightAt).toLocaleDateString("en-GB")}.`);
         }
 
-        const rowsToDelete = [transaction, ...transferInwards];
-        const audits = rowsToDelete.map(row => {
-          const rowMaterialSnapshot = row._id.equals(transaction._id) ? materialSnapshot : material
-            ? {
-              materialCode: material.materialCode, materialName: material.materialName,
-              qtyType: material.qtyType, packWeight: material.packWeight
-            }
-            : null;
+        const rowsToDelete = [transaction, ...linkedInwards];
+        const audits = await Promise.all(rowsToDelete.map(async row => {
+          const rowMaterial = row._id.equals(transaction._id)
+            ? material
+            : await Material.findById(row.materialId).session(session);
+          const rowMaterialSnapshot = rowMaterial ? {
+            materialCode: rowMaterial.materialCode, materialName: rowMaterial.materialName,
+            qtyType: rowMaterial.qtyType, packWeight: rowMaterial.packWeight
+          } : materialSnapshot;
           const rowCardId = row.stackCardId;
           return {
             transactionId: row._id,
@@ -908,7 +927,7 @@ async function deleteHandler(request: Request, context: Context) {
             },
             newValues: { isDeleted: true, deletedBy: editor, deletedAt: occurredAt, cascaded: !row._id.equals(transaction._id) }
           };
-        });
+        }));
         for (const row of rowsToDelete) {
           row.isDeleted = true;
           row.deletedBy = editor;

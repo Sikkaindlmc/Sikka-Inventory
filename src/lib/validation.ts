@@ -59,10 +59,10 @@ const movementInputSchema = z.object({
       path: ["transitType"]
     });
   }
-  if (conversionType && (!input.conversionMaterialId || !input.conversionQty || !input.conversionBinNo)) {
+  if (conversionType && (!input.conversionMaterialId || !input.conversionBinNo)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: "Conversion material, quantity, and BIN are required.",
+      message: "Conversion material and BIN are required.",
       path: ["conversionMaterialId"]
     });
   }
@@ -75,9 +75,15 @@ const movementInputSchema = z.object({
   }
 });
 
-export const movementSchema = movementInputSchema.transform(input => {
+export const movementSchema = z.preprocess(raw => {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const values = raw as Record<string, unknown>;
+  return isConversionTransitType(String(values.transitType || ""))
+    ? { ...values, truckNo: "", documentNo: "" }
+    : raw;
+}, movementInputSchema).transform(input => {
   const qty = typeof input.qty === "number" ? input.qty : Number(input.qty);
-  const omitVehicleDetails = isInternalTransfer(input.transitType);
+  const omitVehicleDetails = isInternalTransfer(input.transitType) || isConversionTransitType(input.transitType);
   return {
     ...input,
     qty,

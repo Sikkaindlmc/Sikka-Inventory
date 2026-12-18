@@ -14,7 +14,9 @@ import { withApiResponse } from "@/lib/apiResponse";
 import { associatedTransactionFilter } from "@/lib/transactionDeletion";
 import { allocateTransferWeight, assertTransferWeightAvailable, calculateBinTransfer, transferDocumentLabel, validateBinTransferAllocations } from "@/lib/binTransfer";
 import type { StackCardRecord } from "@/models/StackCard";
+import type { MaterialRecord } from "@/models/Material";
 import { getStackCardAvailability } from "@/lib/stackCardAvailability";
+import { convertQuantity, quantityKg } from "@/lib/weightCalc";
 import {
   duplicateTransactionMessage, matchesDuplicateTransaction, shouldCheckTransactionDuplicate,
   transactionDuplicateLockKey, type DuplicateTransactionValues
@@ -68,7 +70,10 @@ async function getHandler(request: Request) {
     const limit = z.coerce.number().int().min(1).max(100).parse(url.searchParams.get("limit") || "50");
     const sortOrder = sort === "oldest" ? 1 : -1;
     const [items, total] = await Promise.all([
-      Transaction.find(filter).populate("materialId", "materialCode materialName qtyType packWeight loose").sort({ dateTime: sortOrder, _id: sortOrder }).skip((page - 1) * limit).limit(limit).lean(),
+      Transaction.find(filter)
+        .populate("materialId", "materialCode materialName qtyType packWeight loose")
+        .populate("conversionMaterialId", "materialCode materialName qtyType packWeight loose")
+        .sort({ dateTime: sortOrder, _id: sortOrder }).skip((page - 1) * limit).limit(limit).lean(),
       Transaction.countDocuments(filter)
     ]);
     const itemsWithDeleteCounts = await Promise.all(items.map(async item => {
@@ -122,8 +127,20 @@ async function postHandler(request: Request) {
     }
     if (user.role !== "admin" && !user.accessPlants.includes(plantCode)) throw new Error("FORBIDDEN");
     await connectDB();
+    const conversionType = input.type === "OUTWARD" && isConversionTransitType(input.transitType);
+    const conversionDestination = conversionType
+      ? await StackCard.findOne({
+        plantCode,
+        binNo: input.conversionBinNo,
+        materialId: new mongoose.Types.ObjectId(input.conversionMaterialId!)
+      }).sort({ category: 1, _id: 1 }).select("_id").lean()
+      : null;
+    if (conversionType && !conversionDestination) {
+      throw new Error("Choose a BIN available for the conversion material in this plant.");
+    }
     const lockIds = Array.from(new Set([
       input.stackCardId,
+      ...(conversionDestination ? [String(conversionDestination._id)] : []),
       ...input.destinationAllocations.map(allocation => allocation.destinationStackCardId),
       ...(checkDuplicate ? [transactionDuplicateLockKey(input.type, plantCode, input.binNo)] : [])
     ])).sort();
@@ -149,7 +166,6 @@ async function postHandler(request: Request) {
             existing.dateTime.getTime() === input.dateTime.getTime();
           const sameConversionRequest = isConversionTransitType(input.transitType)
             ? String(existing.conversionMaterialId || "") === input.conversionMaterialId &&
-              existing.conversionQty === input.conversionQty &&
               existing.conversionBinNo === input.conversionBinNo
             : !existing.conversionMaterialId && existing.conversionQty === undefined && !existing.conversionBinNo;
           const sameTransferRequest = binTransfer && input.type === "OUTWARD" &&
@@ -187,6 +203,9 @@ async function postHandler(request: Request) {
         if (input.dateTime < stackCard.openingDateTime) throw new Error("Transaction date cannot be before the Stack Card opening date-time.");
         const material = await Material.findOne({ _id: stackCard.materialId, ...materialPlantFilter(plantCode), active: true }).session(session);
         if (!material) throw new Error("The Stack Card material is not active for this plant.");
+        let conversionMaterial: mongoose.HydratedDocument<MaterialRecord> | null = null;
+        let conversionStackCard: mongoose.HydratedDocument<StackCardRecord> | null = null;
+        let convertedQuantity: number | undefined;
         if (isConversionTransitType(input.transitType)) {
           if (input.type !== "OUTWARD") {
             throw new Error("Conversion transit type is allowed only for Outward inventory type.");
@@ -194,20 +213,22 @@ async function postHandler(request: Request) {
           if (!isConversionMaterialAllowed(String(material._id), input.conversionMaterialId)) {
             throw new Error("Conversion material must be different from the original material.");
           }
-          const conversionMaterial = await Material.findOne({
+          conversionMaterial = await Material.findOne({
             _id: input.conversionMaterialId, ...materialPlantFilter(plantCode), active: true
-          }).select("_id").session(session).lean();
+          }).session(session);
           if (!conversionMaterial) {
             throw new Error("Choose an active conversion material assigned to this plant.");
           }
-          const conversionStackCard = await StackCard.exists({
-            plantCode,
-            binNo: input.conversionBinNo,
-            materialId: conversionMaterial._id
-          }).session(session);
-          if (!conversionStackCard) {
+          conversionStackCard = await StackCard.findById(conversionDestination?._id).session(session);
+          if (!conversionStackCard || conversionStackCard.plantCode !== plantCode ||
+              conversionStackCard.binNo !== input.conversionBinNo ||
+              !conversionStackCard.materialId.equals(conversionMaterial._id)) {
             throw new Error("Choose a BIN available for the conversion material in this plant.");
           }
+          if (input.dateTime < conversionStackCard.openingDateTime) {
+            throw new Error("Conversion date cannot be before the destination Stack Card opening date-time.");
+          }
+          convertedQuantity = convertQuantity(input.qty, material, conversionMaterial);
         }
         let transferAccounting = binTransfer && input.type === "OUTWARD"
           ? calculateBinTransfer(input.qty, input.shortageKg, material.qtyType, material.packWeight)
@@ -328,8 +349,56 @@ async function postHandler(request: Request) {
             documentNo: transferDocumentNo,
             truckNo: shortageKg > 0 ? `LOSS - ${shortageKg} KG` : ""
           } : {}),
+          ...(conversionType ? { conversionQty: convertedQuantity } : {}),
           createdBy: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName }
         }], { session });
+        if (conversionType && conversionMaterial && conversionStackCard && convertedQuantity !== undefined) {
+          const [conversionInward] = await Transaction.create([{
+            type: "INWARD",
+            stackCardId: conversionStackCard._id,
+            plantCode,
+            binNo: conversionStackCard.binNo,
+            binPrefix: conversionStackCard.binPrefix,
+            binSequence: conversionStackCard.binSequence,
+            materialId: conversionMaterial._id,
+            category: conversionStackCard.category,
+            qty: convertedQuantity,
+            weightKg: quantityKg(input.qty, material.qtyType, material.packWeight),
+            transitType: input.transitType,
+            truckNo: "",
+            documentNo: "",
+            remarks: `Linked Conversion ${newTransactionId}`,
+            dateTime: input.dateTime,
+            conversionOutwardId: newTransactionId,
+            createdBy: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName }
+          }], { session });
+          await TransactionAudit.create([
+            {
+              transactionId: transaction._id, stackCardId: stackCard._id, action: "TRANSFER",
+              actor: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName },
+              occurredAt: new Date(),
+              previousValues: {},
+              newValues: {
+                conversionMaterialId: String(conversionMaterial._id),
+                conversionQty: convertedQuantity,
+                conversionBinNo: conversionStackCard.binNo,
+                conversionTransactionId: String(conversionInward._id)
+              }
+            },
+            {
+              transactionId: conversionInward._id, stackCardId: conversionStackCard._id, action: "TRANSFER",
+              actor: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName },
+              occurredAt: new Date(),
+              previousValues: {},
+              newValues: {
+                conversionOutwardId: String(transaction._id),
+                sourceMaterialId: String(material._id),
+                sourceBinNo: stackCard.binNo,
+                sourceQty: input.qty
+              }
+            }
+          ], { session, ordered: true });
+        }
         if (transferAccounting) {
           const createdInwards = [];
           if (destinationAllocations.length) {

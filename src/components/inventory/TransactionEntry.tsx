@@ -45,7 +45,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   const [values, setValues] = useState({
     plantCode: user.role !== "admin" && user.accessPlants.length === 1 ? user.accessPlants[0] : "",
     binNo: "", stackCardId: "", materialId: "", categoryId: "", transitType: "", dateTime: nowLocal(),
-    qty: "", truckNo: "", documentNo: "", conversionMaterialId: "", conversionQty: "", conversionBinNo: ""
+    qty: "", truckNo: "", documentNo: "", conversionMaterialId: "", conversionBinNo: ""
   });
   const [busy, setBusy] = useState(false);
   const [duplicateError, setDuplicateError] = useState("");
@@ -60,19 +60,21 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
       ...old, [key]: value,
       ...(key === "plantCode" ? {
         binNo: "", stackCardId: "", materialId: "", categoryId: "", transitType: "",
-        conversionMaterialId: "", conversionQty: "", conversionBinNo: ""
+        conversionMaterialId: "", conversionBinNo: ""
       } : {}),
       ...(key === "binNo" || key === "stackCardId" ? { transitType: "" } : {}),
       ...(key === "binNo" || key === "stackCardId"
-        ? { conversionMaterialId: "", conversionQty: "", conversionBinNo: "" }
+        ? { conversionMaterialId: "", conversionBinNo: "" }
         : {}),
       ...(key === "binNo" ? { stackCardId: "" } : {}),
       ...(key === "materialId" ? { categoryId: "" } : {}),
       ...(key === "conversionMaterialId" ? { conversionBinNo: "" } : {}),
       ...(key === "transitType" && !isConversionTransitType(value)
-        ? { conversionMaterialId: "", conversionQty: "", conversionBinNo: "" }
+        ? { conversionMaterialId: "", conversionBinNo: "" }
         : {}),
-      ...(key === "transitType" && value && isInternalTransfer(value) ? { truckNo: "", documentNo: "" } : {})
+      ...(key === "transitType" && (isConversionTransitType(value) || isInternalTransfer(value))
+        ? { truckNo: "", documentNo: "" }
+        : {})
     }));
     requestId.current = "";
     if (key === "plantCode" || key === "materialId") setCategoryTouched(false);
@@ -155,8 +157,8 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   const configuredTransitType = transitTypes.some(option => normalizeTransitType(option.transitType) === normalizeTransitType(values.transitType));
   const conversionSelectionComplete = !isConversion || Boolean(
     selectedConversionMaterial &&
-    Number.isFinite(Number(values.conversionQty)) &&
-    Number(values.conversionQty) > 0 &&
+    Number.isFinite(Number(values.qty)) &&
+    Number(values.qty) > 0 &&
     values.conversionBinNo &&
     conversionBins.includes(values.conversionBinNo) &&
     !conversionBinsLoading &&
@@ -291,7 +293,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
         return;
       }
       if (isConversion && !conversionSelectionComplete) {
-        toast.error(t("Select a conversion material, enter a quantity greater than zero, and select an available BIN."));
+        toast.error(t("Select a conversion material and an available BIN."));
         return;
       }
       const quantity = Number(values.qty);
@@ -357,7 +359,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
             } : {}),
             ...(isConversion ? {
               conversionMaterialId: values.conversionMaterialId,
-              conversionQty: Number(values.conversionQty),
+              conversionQty: Number(values.qty),
               conversionBinNo: values.conversionBinNo
             } : {}),
             dateTime: new Date(values.dateTime).toISOString()
@@ -477,7 +479,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
           {!transitTypesLoading && !transitTypeError && selectedCard && !transitTypes.length && <p role="status" className="mt-1 text-xs text-amber-700">{t("No Transit Type found. Add it in Data Master")}</p>}
         </Field>}
         <Field label={type === "OPENING" ? "Opening Stock Qty" : `${type === "INWARD" ? "Inward" : "Outward"} Qty`} required>
-          <input required type="number" min={type === "OPENING" ? "0" : "0.001"} step="any" value={values.qty} onChange={e => { e.currentTarget.setCustomValidity(""); set("qty", e.target.value); }} onInvalid={type === "OPENING" ? undefined : e => e.currentTarget.setCustomValidity(t(type === "INWARD" ? INVALID_INWARD_QUANTITY : INVALID_OUTWARD_QUANTITY))} className={inputClass}/>
+          <input required type="number" min={type === "OPENING" ? "0" : "0.001"} max={isConversion ? available : undefined} step="any" value={values.qty} onChange={e => { e.currentTarget.setCustomValidity(""); set("qty", e.target.value); }} onInvalid={type === "OPENING" ? undefined : e => e.currentTarget.setCustomValidity(t(type === "INWARD" ? INVALID_INWARD_QUANTITY : INVALID_OUTWARD_QUANTITY))} className={inputClass}/>
         </Field>
         {isConversion && <>
           <Field label="Conversion Material" required>
@@ -488,10 +490,6 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
                 {material.materialCode} · {material.materialName}
               </option>)}
             </select>
-          </Field>
-          <Field label="Qty" required>
-            <input required type="number" min="0" step="any" value={values.conversionQty}
-              onChange={event => set("conversionQty", event.target.value)} className={inputClass}/>
           </Field>
           <Field label="BIN Selection" required>
             <select required disabled={!values.conversionMaterialId || conversionBinsLoading || Boolean(conversionBinsError) || !conversionBins.length}
@@ -536,8 +534,8 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
           {!pendingTransfersLoading && !pendingTransfersError && !pendingTransfers.length && <p role="status" className="mt-1 text-xs text-amber-700">{t("No pending BIN transfers are available for this material and category.")}</p>}
           {selectedPendingTransfer && <p className="mt-1 text-xs font-semibold text-forest">FROM BIN - {selectedPendingTransfer.sourceBinNo} · {fmt(selectedPendingTransfer.pendingQty)} {selectedQtyType || ""} pending</p>}
         </Field>}
-        {type !== "OPENING" && !binTransfer && <Field label="Truck No."><input disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))} value={values.truckNo} onChange={e => set("truckNo", e.target.value)} className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-400`}/></Field>}
-        {type !== "OPENING" && !binTransfer && <Field label="Document No."><input disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))} value={values.documentNo} onChange={e => set("documentNo", e.target.value)} className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-400`}/></Field>}
+        {type !== "OPENING" && !binTransfer && !isConversion && <Field label="Truck No."><input disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))} value={values.truckNo} onChange={e => set("truckNo", e.target.value)} className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-400`}/></Field>}
+        {type !== "OPENING" && !binTransfer && !isConversion && <Field label="Document No."><input disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))} value={values.documentNo} onChange={e => set("documentNo", e.target.value)} className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-400`}/></Field>}
       </div>
       {type === "OUTWARD" && binTransfer && <section className="space-y-3 rounded-xl border border-line bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

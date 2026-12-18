@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isBinToBinTransfer } from "@/lib/transitType";
+import { isBinToBinTransfer, isConversionTransitType } from "@/lib/transitType";
 
 type TransactionIdentity = {
   stackCardId?: unknown;
@@ -44,6 +44,22 @@ export function isBinTransferDestination(transaction: {
   return transaction.type === "INWARD" &&
     Boolean(transaction.transferOutwardId) &&
     isBinToBinTransfer(transaction.transitType || "");
+}
+
+export function isConversionDestination(transaction: {
+  type: string;
+  conversionOutwardId?: unknown;
+}) {
+  return transaction.type === "INWARD" && Boolean(transaction.conversionOutwardId);
+}
+
+export function isConversionTransaction(transaction: {
+  type: string;
+  transitType?: string;
+  conversionOutwardId?: unknown;
+}) {
+  return Boolean(transaction.conversionOutwardId) ||
+    (transaction.type === "OUTWARD" && isConversionTransitType(transaction.transitType || ""));
 }
 
 export function associatedTransactionFilter(transaction: TransactionIdentity, resolvedStackCardId?: unknown) {

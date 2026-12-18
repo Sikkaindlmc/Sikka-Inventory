@@ -20,7 +20,8 @@ import { groupTransitTypeRecords, transitTypeGroupMatchesSearch } from "../src/l
 import { partitionTransitTypeBatch } from "../src/lib/transitTypeBatch";
 import {
   associatedTransactionFilter, assertTransactionDeleteAdmin, assertTransactionEditAccess, countRelatedMovements,
-  isBinTransferDestination, normalizeDeleteConfirmation, transactionDeleteConfirmationSchema, transactionLockKey
+  isBinTransferDestination, isConversionDestination, isConversionTransaction,
+  normalizeDeleteConfirmation, transactionDeleteConfirmationSchema, transactionLockKey
 } from "../src/lib/transactionDeletion";
 import { formatStackCardPageSerial, parseStackCardPageRange, splitStackCardRows, STACK_CARD_ROWS_PER_PAGE, stackCardPageCount } from "../src/lib/stackCardLayout";
 import { buildStackCardDisplayRows, formatStackCardWeightMT, STACK_CARD_COLUMNS } from "../src/lib/stackCardDisplayRows";
@@ -356,9 +357,33 @@ test("Conversion movement requires valid conversion fields and is Outward only",
     conversionQty: 0, conversionBinNo: "B02"
   }).success, false);
   assert.equal(movementSchema.safeParse({ ...base, type: "INWARD" }).success, false);
+  const outwardQtyOnly = movementSchema.parse({
+    ...base, type: "OUTWARD", conversionMaterialId: "abcdef0123456789abcdef01", conversionBinNo: "b02",
+    truckNo: "x".repeat(81), documentNo: "x".repeat(81)
+  });
+  assert.equal(outwardQtyOnly.conversionQty, undefined);
+  assert.deepEqual([outwardQtyOnly.truckNo, outwardQtyOnly.documentNo], ["", ""]);
   assert.equal(isConversionTransitType(" conversion "), true);
   assert.equal(isConversionMaterialAllowed("original-id", "original-id"), false);
   assert.equal(isConversionMaterialAllowed("original-id", "other-id"), true);
+});
+
+test("Conversion transaction legs deduct the original unit and add its converted equivalent", () => {
+  const conversionQty = convertQuantity(
+    40,
+    { qtyType: "Bag", packWeight: 25 },
+    { qtyType: "MT", packWeight: 20 }
+  );
+  const source = calculateRunningBalance([
+    { _id: "opening", type: "OPENING" as const, qty: 100, dateTime: "2026-04-01T10:00:00Z" },
+    { _id: "conversion-out", type: "OUTWARD" as const, qty: 40, dateTime: "2026-04-02T10:00:00Z" }
+  ]);
+  const destination = calculateRunningBalance([
+    { _id: "opening", type: "OPENING" as const, qty: 2, dateTime: "2026-04-01T10:00:00Z" },
+    { _id: "conversion-in", type: "INWARD" as const, qty: conversionQty, dateTime: "2026-04-02T10:00:00Z" }
+  ]);
+  assert.equal(source.at(-1)?.balance, 60);
+  assert.equal(destination.at(-1)?.balance, 3);
 });
 
 test("Conversion transit type is rejected for non-Outward master records", () => {
@@ -492,6 +517,15 @@ test("direct deletion is identified for linked BIN transfer destination entries"
     type: "INWARD", transitType: "Supplier", transferOutwardId: "outward-1"
   }), false);
   assert.equal(isBinTransferDestination({ type: "OUTWARD", transitType: "BIN TO BIN MOVE", transferOutwardId: "outward-1" }), false);
+});
+
+test("conversion legs remain linked and cannot be edited or deleted independently", () => {
+  const source = { type: "OUTWARD", transitType: " conversion " };
+  const destination = { type: "INWARD", conversionOutwardId: "outward-1" };
+  assert.equal(isConversionTransaction(source), true);
+  assert.equal(isConversionTransaction(destination), true);
+  assert.equal(isConversionDestination(destination), true);
+  assert.equal(isConversionTransaction({ type: "INWARD", transitType: "Supplier" }), false);
 });
 
 test("Transit Type duplicate names normalize whitespace and case", () => {

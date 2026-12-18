@@ -4,6 +4,7 @@ export type TransactionRecord = {
   binPrefix: string; binSequence: number; materialId: mongoose.Types.ObjectId;
   category: string; qty: number; balanceQtyDelta?: number; weightKg?: number;
   conversionMaterialId?: mongoose.Types.ObjectId; conversionQty?: number; conversionBinNo?: string;
+  conversionOutwardId?: mongoose.Types.ObjectId;
   shortageKg?: number; transferOutwardId?: mongoose.Types.ObjectId;
   transferMoveQty?: number;
   transferVehicleNo?: string; transferDocumentNo?: string;
@@ -40,6 +41,7 @@ const schema = new Schema<TransactionRecord>({
   conversionMaterialId: { type: Schema.Types.ObjectId, ref: "Material" },
   conversionQty: { type: Number, min: 0 },
   conversionBinNo: { type: String, uppercase: true, trim: true },
+  conversionOutwardId: { type: Schema.Types.ObjectId, ref: "Transaction", index: true },
   shortageKg: { type: Number, min: 0 },
   transferOutwardId: { type: Schema.Types.ObjectId, ref: "Transaction", index: true },
   transferMoveQty: { type: Number, min: 0 },
