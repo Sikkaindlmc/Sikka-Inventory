@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, ReactNode, useContext, useEffect, useState } from "react";
-import { Check, Download, Share2, X } from "lucide-react";
+import { Download, X } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 
@@ -11,6 +11,9 @@ type InstallPromptEvent = Event & {
   userChoice: Promise<InstallChoice>;
 };
 type InstallWindow = Window & { __sikkaDeferredInstallPrompt?: InstallPromptEvent | null };
+const INSTALL_DISMISSED_UNTIL_KEY = "sikka-install-banner-dismissed-until";
+const INSTALL_DISMISSAL_DURATION = 7 * 24 * 60 * 60 * 1000;
+const INSTALL_PROMPT_FALLBACK_DELAY = 2500;
 type PwaInstallContextValue = {
   canInstall: boolean;
   isInstalled: boolean;
@@ -36,8 +39,8 @@ export default function PwaInstallProvider({ children }: { children: ReactNode }
   const { t } = useI18n();
   const [promptEvent, setPromptEvent] = useState<InstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(false);
-  const [showIosHint, setShowIosHint] = useState(false);
-  const [showAndroidHint, setShowAndroidHint] = useState(false);
+  const [showFallback, setShowFallback] = useState(false);
+  const [installInstructions, setInstallInstructions] = useState("");
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
@@ -47,45 +50,90 @@ export default function PwaInstallProvider({ children }: { children: ReactNode }
     const isAndroidChrome = /android/i.test(userAgent) && /chrome/i.test(userAgent) && !/(edg|opr|brave)/i.test(userAgent);
     const isIos = /iphone|ipad|ipod/i.test(userAgent) ||
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    const isSafari = /safari/i.test(userAgent) && !/(crios|fxios|edgios|opios)/i.test(userAgent);
-    let hintDismissed = false;
-    let androidHintDismissed = false;
+    const isInAppBrowser = /whatsapp|fban|fbav|fb_iab|instagram/i.test(userAgent);
+    setInstallInstructions(isInAppBrowser
+      ? t("Open this link in Chrome to install.")
+      : isIos
+        ? t("On iPhone: tap Share, then Add to Home Screen.")
+        : isAndroidChrome
+          ? t("On Android Chrome: tap the three-dot menu, then Add to Home screen or Install app.")
+          : t("Open your browser menu and choose Add to Home screen or Install app."));
+
+    let dismissedUntil = 0;
     try {
-      hintDismissed = window.localStorage.getItem("sikka-ios-install-hint-dismissed") === "1";
-      androidHintDismissed = window.localStorage.getItem("sikka-android-install-hint-dismissed") === "1";
+      dismissedUntil = Number(window.localStorage.getItem(INSTALL_DISMISSED_UNTIL_KEY));
     } catch (error) {
-      console.warn("Could not read the install-instruction preference:", error);
+      console.warn("Could not read the install-banner preference:", error);
     }
-    if (isIos && isSafari && !isStandalone() && !hintDismissed) setShowIosHint(true);
-    if (isAndroidChrome && !isStandalone() && !androidHintDismissed) setShowAndroidHint(true);
+    if (dismissedUntil > Date.now()) {
+      setDismissed(true);
+    } else if (dismissedUntil) {
+      try {
+        window.localStorage.removeItem(INSTALL_DISMISSED_UNTIL_KEY);
+      } catch (error) {
+        console.warn("Could not clear the expired install-banner preference:", error);
+      }
+    }
 
     const installWindow = window as InstallWindow;
+    let fallbackTimer: number | undefined;
     const onBeforeInstallPrompt = (event: Event) => {
       event.preventDefault();
       const prompt = event as InstallPromptEvent;
       installWindow.__sikkaDeferredInstallPrompt = prompt;
       setPromptEvent(prompt);
-      setShowAndroidHint(false);
+      setShowFallback(false);
     };
     const onInstalled = () => {
       setInstalled(true);
       setPromptEvent(null);
-      setShowIosHint(false);
-      setShowAndroidHint(false);
+      setShowFallback(false);
       installWindow.__sikkaDeferredInstallPrompt = null;
     };
     if (installWindow.__sikkaDeferredInstallPrompt) {
       setPromptEvent(installWindow.__sikkaDeferredInstallPrompt);
-      setShowAndroidHint(false);
+      setShowFallback(false);
       installWindow.__sikkaDeferredInstallPrompt = null;
+    } else if (!isStandalone()) {
+      fallbackTimer = window.setTimeout(() => setShowFallback(true), INSTALL_PROMPT_FALLBACK_DELAY);
     }
+
     window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
     window.addEventListener("appinstalled", onInstalled);
+    const standaloneQuery = window.matchMedia("(display-mode: standalone)");
+    const onDisplayModeChange = () => {
+      if (isStandalone()) setInstalled(true);
+    };
+    standaloneQuery.addEventListener("change", onDisplayModeChange);
     return () => {
+      if (fallbackTimer) window.clearTimeout(fallbackTimer);
       window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
       window.removeEventListener("appinstalled", onInstalled);
+      standaloneQuery.removeEventListener("change", onDisplayModeChange);
     };
-  }, []);
+  }, [t]);
+
+  useEffect(() => {
+    if (!dismissed) return;
+
+    let dismissedUntil = 0;
+    try {
+      dismissedUntil = Number(window.localStorage.getItem(INSTALL_DISMISSED_UNTIL_KEY));
+    } catch (error) {
+      console.warn("Could not read the install-banner preference:", error);
+    }
+    if (dismissedUntil <= Date.now()) return;
+
+    const timer = window.setTimeout(() => {
+      setDismissed(false);
+      try {
+        window.localStorage.removeItem(INSTALL_DISMISSED_UNTIL_KEY);
+      } catch (error) {
+        console.warn("Could not clear the expired install-banner preference:", error);
+      }
+    }, dismissedUntil - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [dismissed]);
 
   async function install() {
     if (!promptEvent) return false;
@@ -107,22 +155,16 @@ export default function PwaInstallProvider({ children }: { children: ReactNode }
     }
   }
 
-  function dismissIosHint() {
+  function dismissInstallBanner() {
+    setDismissed(true);
     try {
-      window.localStorage.setItem("sikka-ios-install-hint-dismissed", "1");
+      window.localStorage.setItem(
+        INSTALL_DISMISSED_UNTIL_KEY,
+        String(Date.now() + INSTALL_DISMISSAL_DURATION)
+      );
     } catch (error) {
-      console.warn("Could not save the install-instruction preference:", error);
+      console.warn("Could not save the install-banner preference:", error);
     }
-    setShowIosHint(false);
-  }
-
-  function dismissAndroidHint() {
-    try {
-      window.localStorage.setItem("sikka-android-install-hint-dismissed", "1");
-    } catch (error) {
-      console.warn("Could not save the install-instruction preference:", error);
-    }
-    setShowAndroidHint(false);
   }
 
   const canInstall = Boolean(promptEvent) && !installed;
@@ -132,22 +174,13 @@ export default function PwaInstallProvider({ children }: { children: ReactNode }
       <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-mint text-forest"><Download size={19}/></span>
       <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-ink">{t("Install Sikka Inventory")}</p><p className="text-xs text-slate-500">{t("Add the app to your home screen or desktop.")}</p></div>
       <button type="button" onClick={() => void install()} className="min-h-11 rounded-xl bg-forest px-3 text-xs font-semibold text-white">{t("Install")}</button>
-      <button type="button" aria-label={t("Dismiss install prompt")} onClick={() => setDismissed(true)} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-slate-500"><X size={17}/></button>
+      <button type="button" aria-label={t("Dismiss install prompt")} onClick={dismissInstallBanner} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-slate-500"><X size={17}/></button>
     </aside>}
-    {showIosHint && !installed && <aside role="status" className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-3 right-3 z-40 mx-auto flex max-w-md items-start gap-3 rounded-2xl border border-line bg-white p-4 shadow-xl sm:bottom-4">
-      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-mint text-forest"><Share2 size={19}/></span>
-      <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-ink">{t("Add Sikka Inventory to Home Screen")}</p><p className="mt-1 text-xs leading-5 text-slate-600">{t("In Safari, tap Share, then Add to Home Screen.")}</p><div className="mt-2 flex items-center gap-1 text-[11px] font-medium text-forest"><Share2 size={13}/><span>{t("Share")}</span><span>→</span><Check size={13}/><span>{t("Add to Home Screen")}</span></div></div>
-      <button type="button" aria-label={t("Dismiss install instructions")} onClick={dismissIosHint} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-slate-500"><X size={17}/></button>
-    </aside>}
-    {showAndroidHint && !canInstall && !installed && <aside role="status" className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-3 right-3 z-40 mx-auto flex max-w-md items-start gap-3 rounded-2xl border border-line bg-white p-4 shadow-xl sm:bottom-4">
-      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-mint text-forest"><Download size={19}/></span>
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold text-ink">{t("Install Sikka Inventory")}</p>
-        <p className="mt-1 text-xs leading-5 text-slate-600">{window.isSecureContext
-          ? t("In Chrome, open the menu and choose Install app or Add to Home screen.")
-          : t("PWA installation requires a secure HTTPS connection.")}</p>
-      </div>
-      <button type="button" aria-label={t("Dismiss install instructions")} onClick={dismissAndroidHint} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-slate-500"><X size={17}/></button>
-    </aside>}
+    {showFallback && !canInstall && !installed && <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-3 right-3 z-40 text-center sm:bottom-4">
+      <details className="inline-block max-w-md rounded-xl border border-line bg-white px-3 py-2 text-left text-sm shadow-lg">
+        <summary className="cursor-pointer font-semibold text-forest underline">{t("How to install")}</summary>
+        <p className="mt-2 text-xs leading-5 text-slate-600">{installInstructions}</p>
+      </details>
+    </div>}
   </PwaInstallContext.Provider>;
 }
