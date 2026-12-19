@@ -32,3 +32,19 @@ test("returns the API's JSON error instead of treating it as a downloadable file
     globalThis.fetch = originalFetch;
   }
 });
+
+test("rejects a zero-byte PDF instead of treating it as downloaded", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(
+    new Uint8Array(0),
+    { headers: { "content-type": "application/pdf" } }
+  );
+  try {
+    await assert.rejects(
+      fetchDownloadBlob("/api/stack-cards/23/pdf", "application/pdf"),
+      /generated file is empty/
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

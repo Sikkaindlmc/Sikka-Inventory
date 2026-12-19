@@ -16,6 +16,10 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        getBridge().getWebView().addJavascriptInterface(
+            new NativeBridge(this),
+            "SikkaNative"
+        );
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             getBridge().getWebView().setVisibility(View.INVISIBLE);

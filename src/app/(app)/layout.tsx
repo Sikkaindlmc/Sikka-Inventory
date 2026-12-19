@@ -11,6 +11,7 @@ import { api } from "@/lib/client";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import UserAvatar from "@/components/layout/UserAvatar";
+import { notifyNativeAuthenticated } from "@/lib/webDownloads";
 
 export default function AppLayout({ children }: { children: ReactNode }) {
   const { user, isUnauthorized, mutate } = useAuth();
@@ -20,6 +21,9 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (user?.language) setLanguage(user.language);
   }, [setLanguage, user?.language]);
+  useEffect(() => {
+    if (user) notifyNativeAuthenticated();
+  }, [user]);
   useEffect(() => {
     if (isUnauthorized) {
       router.replace("/login");

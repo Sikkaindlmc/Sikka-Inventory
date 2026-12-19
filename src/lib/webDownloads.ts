@@ -9,6 +9,24 @@ type SavedDownload = {
   mimeType: string;
 };
 
+declare global {
+  interface Window {
+    SikkaNative?: {
+      download: (payload: string) => void;
+      notify: (payload: string) => void;
+      onAuthenticated: () => void;
+    };
+  }
+}
+
+export function notifyNative(type: "downloads" | "transactions", title: string, body: string) {
+  window.SikkaNative?.notify(JSON.stringify({ type, title, body }));
+}
+
+export function notifyNativeAuthenticated() {
+  window.SikkaNative?.onAuthenticated();
+}
+
 export function printCurrentPage(_title: string) {
   window.print();
   return Promise.resolve();
@@ -105,6 +123,24 @@ export async function downloadFileFromUrl(url: string, fileName: string, mimeTyp
       }
     }
     return { fallbackUrl: target.href };
+  }
+
+  if (window.SikkaNative) {
+    const blob = await fetchDownloadBlob(target.href, mimeType);
+    if (!blob.size) throw new Error("The generated file is empty.");
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+    }
+    window.SikkaNative.download(JSON.stringify({
+      base64: btoa(binary),
+      fileName,
+      mimeType
+    }));
+    toast.message(`PDF download started: ${fileName}`);
+    return {};
   }
 
   const blob = await fetchDownloadBlob(target.href, mimeType);

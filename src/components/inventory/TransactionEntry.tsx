@@ -4,6 +4,7 @@ import useSWR from "swr";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { LockKeyhole, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { notifyNative } from "@/lib/webDownloads";
 import { api, fetcher, fmt } from "@/lib/client";
 import { enumerateBinRanges } from "@/lib/binCode";
 import { useStockOptions } from "@/hooks/useStock";
@@ -331,6 +332,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
         const stackCardId = typeof result.item === "object" && result.item !== null && "_id" in result.item
           ? String(result.item._id) : undefined;
         toast.success(t("Stack card created."));
+        notifyNative("transactions", "Transaction complete", `Opening Stack Card: ${values.binNo}`);
         onSaved(stackCardId);
       } else {
         if (!selectedCard) throw new Error(stackCards.length ? t("Select a Stack Card.") : t("Create a Stack Card first."));
@@ -366,6 +368,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
           });
         }
         toast.success(t("{type} transaction recorded.", { type: t(type) }));
+        notifyNative("transactions", "Transaction complete", `${type}: ${values.documentNo || selectedCard.binNo}`);
         onSaved();
       }
     } catch (error) {

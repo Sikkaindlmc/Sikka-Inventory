@@ -10,7 +10,7 @@ function asBoolean(value: string | undefined, fallback: boolean) {
 
 export async function GET() {
   return NextResponse.json({
-    latestVersion: process.env.SIKKA_LATEST_VERSION || "1.0.0",
+    latestVersion: process.env.SIKKA_LATEST_VERSION || "1.0.1",
     minVersion: process.env.SIKKA_MIN_VERSION || "1.0.0",
     maintenanceMode: asBoolean(process.env.SIKKA_MAINTENANCE_MODE, false),
     featureFlags: {}
