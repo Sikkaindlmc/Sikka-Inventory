@@ -10,7 +10,7 @@ import Loader from "@/components/common/Loader";
 import TransactionEditModal from "@/components/inventory/TransactionEditModal";
 import DeleteTransactionDialog from "@/components/inventory/DeleteTransactionDialog";
 import { useI18n } from "@/i18n";
-import { isBinTransferDestination, isConversionDestination, isConversionTransaction } from "@/lib/transactionDeletion";
+import { isBinTransferDestination, isConversionDestination } from "@/lib/transactionDeletion";
 import { isConversionTransitType } from "@/lib/transitType";
 
 type Result = { items: Tx[]; pages: number; total: number };
@@ -34,10 +34,9 @@ export default function InventoryHistory({ refreshKey = 0, user, plantCode, opti
   function changed() { setEditing(null); setDeleting(null); onChanged?.(); void mutate(); }
   function actions(tx: Tx) {
     if (user?.role !== "admin" || tx.isDeleted) return null;
-    const conversionTransaction = isConversionTransaction(tx);
     const conversionDestination = isConversionDestination(tx);
     return <div className="flex items-center justify-end gap-1">
-      {!conversionTransaction && <button type="button" onClick={() => setEditing(tx)} aria-label={t("Edit {type} entry", { type: t(tx.type) })} className="grid h-10 w-10 place-items-center rounded-lg border border-line transition hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest/40"><Pencil size={15}/></button>}
+      <button type="button" onClick={() => setEditing(tx)} aria-label={t("Edit {type} entry", { type: t(tx.type) })} className="grid h-10 w-10 place-items-center rounded-lg border border-line transition hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest/40"><Pencil size={15}/></button>
       {!isBinTransferDestination(tx) && !conversionDestination && <button type="button" onClick={() => setDeleting(tx)} aria-label={t("Delete {type} entry", { type: t(tx.type) })} className="grid h-10 w-10 place-items-center rounded-lg border border-line text-red-600 transition hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"><Trash2 size={15}/></button>}
     </div>;
   }

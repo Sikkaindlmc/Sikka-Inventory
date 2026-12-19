@@ -22,6 +22,11 @@ import {
   transactionDuplicateLockKey, type DuplicateTransactionValues
 } from "@/lib/transactionDuplicate";
 import {
+  assertConversionTimelinesNonNegative,
+  calculateConversionPairUpdate,
+  resolveConversionOutwardId
+} from "@/lib/conversionEdit";
+import {
   associatedTransactionFilter, assertTransactionDeleteAdmin, assertTransactionEditAccess, countRelatedMovements,
   isBinTransferDestination, isConversionDestination, isConversionTransaction,
   transactionDeleteConfirmationSchema, transactionLockKey
@@ -43,6 +48,9 @@ const editSchema = z.object({
   transferVehicleNo: z.string().trim().max(80).transform(value => value.toUpperCase()).optional(),
   transferDocumentNo: z.string().trim().max(80).optional(),
   transitType: z.string().trim().min(1).max(100).transform(value => value.toUpperCase()).optional(),
+  conversionMaterialId: z.string().regex(/^[a-fA-F0-9]{24}$/).transform(value => value.toLowerCase()).optional(),
+  conversionBinNo: z.string().trim().toUpperCase().regex(/^[A-Z]*[0-9]+$/).optional(),
+  conversionStackCardId: z.string().regex(/^[a-fA-F0-9]{24}$/).transform(value => value.toLowerCase()).optional(),
   truckNo: z.string().trim().max(80).transform(value => value.toUpperCase()).optional(),
   documentNo: z.string().trim().max(80).optional(),
 }).strict().refine(value => Object.keys(value).length > 0, "Provide at least one entry change.");
@@ -65,6 +73,342 @@ function setTracked(document: mongoose.Document, key: string, value: unknown, pr
   document.set(key, value);
 }
 
+async function getHandler(_request: Request, context: Context) {
+  try {
+    const user = await requireUser("inventory");
+    if (!mongoose.Types.ObjectId.isValid(context.params.id)) throw new Error("Transaction not found.");
+    await connectDB();
+    const target = await Transaction.findById(context.params.id)
+      .populate("materialId", "materialCode materialName qtyType packWeight loose")
+      .populate("conversionMaterialId", "materialCode materialName qtyType packWeight loose")
+      .lean();
+    if (!target) throw new Error("Transaction not found.");
+    allowedPlantFilter(user, target.plantCode);
+    assertTransactionEditAccess(user.role, user.id, target);
+    if (isConversionTransaction(target)) {
+      const outwardId = resolveConversionOutwardId(target);
+      if (!outwardId || !mongoose.Types.ObjectId.isValid(outwardId)) {
+        throw new Error("Linked Conversion Outward entry not found.");
+      }
+      const outward = String(target._id) === outwardId
+        ? target
+        : await Transaction.findById(outwardId)
+          .populate("materialId", "materialCode materialName qtyType packWeight loose")
+          .populate("conversionMaterialId", "materialCode materialName qtyType packWeight loose")
+          .lean();
+      if (!outward) throw new Error("Linked Conversion Outward entry not found.");
+      allowedPlantFilter(user, outward.plantCode);
+      assertTransactionEditAccess(user.role, user.id, outward);
+      const linkedInward = await Transaction.findOne({
+        conversionOutwardId: outward._id, type: "INWARD", isDeleted: { $ne: true }
+      }).select("stackCardId binNo materialId").lean();
+      return NextResponse.json({
+        item: {
+          ...outward,
+          conversionStackCardId: linkedInward?.stackCardId ? String(linkedInward.stackCardId) : undefined
+        }
+      });
+    }
+    return NextResponse.json({ item: target });
+  } catch (error) {
+    return apiError(error);
+  }
+}
+
+async function patchConversionHandler(
+  user: Awaited<ReturnType<typeof requireUser>>,
+  target: {
+    _id: mongoose.Types.ObjectId;
+    type: string;
+    plantCode: string;
+    transitType?: string;
+    conversionOutwardId?: mongoose.Types.ObjectId;
+  },
+  rawBody: unknown
+) {
+  const outwardId = resolveConversionOutwardId(target);
+  if (!outwardId || !mongoose.Types.ObjectId.isValid(outwardId)) {
+    throw new Error("Linked Conversion Outward entry not found.");
+  }
+  const sourceOutward = await Transaction.findById(outwardId)
+    .select("stackCardId type plantCode binNo materialId category createdBy.userId transitType conversionMaterialId conversionBinNo isDeleted")
+    .lean();
+  if (!sourceOutward || sourceOutward.isDeleted || sourceOutward.type !== "OUTWARD" ||
+      !isConversionTransitType(sourceOutward.transitType || "")) {
+    throw new Error("Linked Conversion Outward entry not found or already deleted.");
+  }
+  allowedPlantFilter(user, sourceOutward.plantCode);
+  assertTransactionEditAccess(user.role, user.id, sourceOutward);
+
+  const input = editSchema.parse(rawBody);
+  if (input.plantCode && input.plantCode !== sourceOutward.plantCode) {
+    throw new Error("Plant cannot be changed when editing a conversion entry.");
+  }
+  if (input.transferOutwardId !== undefined || input.shortageKg !== undefined ||
+      input.destinationAllocations !== undefined || input.transferVehicleNo !== undefined ||
+      input.transferDocumentNo !== undefined) {
+    throw new Error("BIN transfer fields cannot be edited on a conversion entry.");
+  }
+  const nextTransitType = input.transitType ?? sourceOutward.transitType ?? "";
+  if (!isConversionTransitType(nextTransitType)) {
+    throw new Error("Conversion transit type cannot be changed. Delete the source Outward and record a new entry.");
+  }
+
+  const linkedInwardsForLocks = await Transaction.find({
+    conversionOutwardId: sourceOutward._id, type: "INWARD", isDeleted: { $ne: true }
+  }).select("stackCardId binNo materialId").lean();
+  if (!linkedInwardsForLocks.length) {
+    throw new Error("Linked Conversion Inward entry not found. Delete and recreate this conversion.");
+  }
+  const requestedDestLookup = input.conversionStackCardId
+    ? { _id: input.conversionStackCardId }
+    : (input.conversionBinNo || input.conversionMaterialId)
+      ? await StackCard.findOne({
+        plantCode: sourceOutward.plantCode,
+        binNo: input.conversionBinNo || linkedInwardsForLocks[0].binNo,
+        materialId: new mongoose.Types.ObjectId(
+          input.conversionMaterialId || String(sourceOutward.conversionMaterialId || linkedInwardsForLocks[0].materialId)
+        )
+      }).sort({ category: 1, _id: 1 }).select("_id").lean()
+      : null;
+
+  const lockKeys = Array.from(new Set([
+    String(sourceOutward._id),
+    String(sourceOutward.stackCardId),
+    ...(input.stackCardId ? [input.stackCardId] : []),
+    ...linkedInwardsForLocks.map(inward => String(inward.stackCardId)),
+    ...(requestedDestLookup?._id ? [String(requestedDestLookup._id)] : [])
+  ])).sort();
+  await Promise.all(lockKeys.map(initializeStockLock));
+
+  const session = await mongoose.startSession();
+  let updated: unknown;
+  try {
+    await session.withTransaction(async () => {
+      for (const lockKey of lockKeys) await acquireStockLock(lockKey, session);
+      const sourceTx = await Transaction.findById(sourceOutward._id).session(session);
+      if (!sourceTx || sourceTx.isDeleted || sourceTx.type !== "OUTWARD" ||
+          !isConversionTransitType(sourceTx.transitType || "")) {
+        throw new Error("Linked Conversion Outward entry changed before saving. Refresh and retry.");
+      }
+      allowedPlantFilter(user, sourceTx.plantCode);
+      assertTransactionEditAccess(user.role, user.id, sourceTx);
+
+      const linkedInwards = await Transaction.find({
+        conversionOutwardId: sourceTx._id, type: "INWARD", isDeleted: { $ne: true }
+      }).session(session);
+      if (linkedInwards.length !== 1) {
+        throw new Error("Linked Conversion Inward entry changed before saving. Refresh and retry.");
+      }
+      const inwardTx = linkedInwards[0];
+      const lockedSet = new Set(lockKeys);
+      if (!lockedSet.has(String(sourceTx.stackCardId)) || !lockedSet.has(String(inwardTx.stackCardId))) {
+        throw new Error("Conversion entries changed while editing. Refresh and retry.");
+      }
+
+      const oldSourceCard = await StackCard.findById(sourceTx.stackCardId).session(session);
+      const oldDestCard = await StackCard.findById(inwardTx.stackCardId).session(session);
+      if (!oldSourceCard || !oldDestCard) throw new Error("Linked Stack Card not found.");
+
+      const newSourceCard = input.stackCardId
+        ? await StackCard.findById(input.stackCardId).session(session)
+        : oldSourceCard;
+      if (!newSourceCard || newSourceCard.plantCode !== sourceTx.plantCode) {
+        throw new Error("Choose a valid source Stack Card for this plant.");
+      }
+      if (!lockedSet.has(String(newSourceCard._id))) {
+        throw new Error("Source Stack Card changed while editing. Refresh and retry.");
+      }
+
+      const plantCode = sourceTx.plantCode;
+      const plant = await Plant.findOne({ plantCode, active: true }).session(session);
+      if (!plant) throw new Error("Choose an active plant.");
+
+      const sourceMaterialId = String(newSourceCard.materialId);
+      if (input.materialId && input.materialId.toLowerCase() !== sourceMaterialId.toLowerCase()) {
+        throw new Error("Selected source material does not match the chosen source Stack Card.");
+      }
+      const oldSourceMaterial = await Material.findById(oldSourceCard.materialId).session(session);
+      const sourceMaterial = await Material.findOne({ _id: newSourceCard.materialId, ...materialPlantFilter(plantCode), active: true }).session(session);
+      const oldDestMaterial = await Material.findById(oldDestCard.materialId).session(session);
+      if (!oldSourceMaterial || !oldDestMaterial) throw new Error("Current Stack Card material not found.");
+      if (!sourceMaterial) throw new Error("Choose an active source material assigned to this plant.");
+
+      if (!newSourceCard._id.equals(oldSourceCard._id)) {
+        const sourceRange = await BinRange.exists({
+          plantCode, prefix: newSourceCard.binPrefix, active: true,
+          fromSequence: { $lte: newSourceCard.binSequence }, toSequence: { $gte: newSourceCard.binSequence }
+        }).session(session);
+        if (!sourceRange) throw new Error("The selected source BIN is not active for this plant.");
+      }
+
+      if (!sourceMaterial._id.equals(oldSourceMaterial._id) ||
+          normalizeTransitType(nextTransitType) !== normalizeTransitType(sourceTx.transitType || "")) {
+        const configured = await findConfiguredTransitType({
+          plantCode, materialIds: [sourceMaterial._id], inventoryType: "OUTWARD", transitType: nextTransitType, session
+        });
+        if (!configured) throw transitTypeConfigurationError(plantCode, sourceMaterial.materialCode, "OUTWARD", nextTransitType);
+      }
+
+      const nextConversionMaterialId = input.conversionMaterialId ||
+        String(sourceTx.conversionMaterialId || inwardTx.materialId);
+      const conversionMaterial = await Material.findOne({
+        _id: nextConversionMaterialId, ...materialPlantFilter(plantCode), active: true
+      }).session(session);
+      if (!conversionMaterial) {
+        throw new Error("Choose an active conversion material assigned to this plant.");
+      }
+
+      const nextConversionBinNo = input.conversionBinNo || sourceTx.conversionBinNo || inwardTx.binNo;
+      const newDestCard = input.conversionStackCardId
+        ? await StackCard.findById(input.conversionStackCardId).session(session)
+        : (nextConversionBinNo === oldDestCard.binNo &&
+            String(conversionMaterial._id) === String(oldDestCard.materialId))
+          ? oldDestCard
+          : await StackCard.findOne({
+            plantCode, binNo: nextConversionBinNo, materialId: conversionMaterial._id
+          }).sort({ category: 1, _id: 1 }).session(session);
+      if (!newDestCard || newDestCard.plantCode !== plantCode ||
+          !newDestCard.materialId.equals(conversionMaterial._id) ||
+          (input.conversionBinNo && newDestCard.binNo !== input.conversionBinNo)) {
+        throw new Error("Choose a BIN available for the conversion material in this plant.");
+      }
+      if (!lockedSet.has(String(newDestCard._id))) {
+        throw new Error("Destination Stack Card changed while editing. Refresh and retry.");
+      }
+      if (!newDestCard._id.equals(oldDestCard._id)) {
+        const destRange = await BinRange.exists({
+          plantCode, prefix: newDestCard.binPrefix, active: true,
+          fromSequence: { $lte: newDestCard.binSequence }, toSequence: { $gte: newDestCard.binSequence }
+        }).session(session);
+        if (!destRange) throw new Error("The selected conversion BIN is not active for this plant.");
+      }
+
+      const nextDateTime = input.dateTime ?? sourceTx.dateTime;
+      if (nextDateTime < newSourceCard.openingDateTime) {
+        throw new Error("Conversion date cannot be before the source Stack Card opening date-time.");
+      }
+      if (nextDateTime < newDestCard.openingDateTime) {
+        throw new Error("Conversion date cannot be before the destination Stack Card opening date-time.");
+      }
+
+      const nextQty = input.qty ?? sourceTx.qty;
+      const pair = calculateConversionPairUpdate({
+        sourceQty: nextQty,
+        sourceMaterial,
+        targetMaterial: conversionMaterial
+      });
+
+      const editor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName };
+      const editedAt = new Date();
+      const outwardPrev: Record<string, unknown> = {};
+      const outwardNext: Record<string, unknown> = {};
+      setTracked(sourceTx, "stackCardId", newSourceCard._id, outwardPrev, outwardNext);
+      setTracked(sourceTx, "binNo", newSourceCard.binNo, outwardPrev, outwardNext);
+      setTracked(sourceTx, "binPrefix", newSourceCard.binPrefix, outwardPrev, outwardNext);
+      setTracked(sourceTx, "binSequence", newSourceCard.binSequence, outwardPrev, outwardNext);
+      setTracked(sourceTx, "materialId", sourceMaterial._id, outwardPrev, outwardNext);
+      setTracked(sourceTx, "category", newSourceCard.category, outwardPrev, outwardNext);
+      setTracked(sourceTx, "qty", pair.qty, outwardPrev, outwardNext);
+      setTracked(sourceTx, "dateTime", nextDateTime, outwardPrev, outwardNext);
+      setTracked(sourceTx, "conversionMaterialId", conversionMaterial._id, outwardPrev, outwardNext);
+      setTracked(sourceTx, "conversionQty", pair.conversionQty, outwardPrev, outwardNext);
+      setTracked(sourceTx, "conversionBinNo", newDestCard.binNo, outwardPrev, outwardNext);
+      setTracked(sourceTx, "truckNo", "", outwardPrev, outwardNext);
+      setTracked(sourceTx, "documentNo", "", outwardPrev, outwardNext);
+
+      const inwardPrev: Record<string, unknown> = {};
+      const inwardNext: Record<string, unknown> = {};
+      setTracked(inwardTx, "stackCardId", newDestCard._id, inwardPrev, inwardNext);
+      setTracked(inwardTx, "binNo", newDestCard.binNo, inwardPrev, inwardNext);
+      setTracked(inwardTx, "binPrefix", newDestCard.binPrefix, inwardPrev, inwardNext);
+      setTracked(inwardTx, "binSequence", newDestCard.binSequence, inwardPrev, inwardNext);
+      setTracked(inwardTx, "materialId", conversionMaterial._id, inwardPrev, inwardNext);
+      setTracked(inwardTx, "category", newDestCard.category, inwardPrev, inwardNext);
+      setTracked(inwardTx, "qty", pair.conversionQty, inwardPrev, inwardNext);
+      setTracked(inwardTx, "weightKg", pair.weightKg, inwardPrev, inwardNext);
+      setTracked(inwardTx, "dateTime", nextDateTime, inwardPrev, inwardNext);
+      setTracked(inwardTx, "truckNo", "", inwardPrev, inwardNext);
+      setTracked(inwardTx, "documentNo", "", inwardPrev, inwardNext);
+
+      if (!Object.keys(outwardPrev).length && !Object.keys(inwardPrev).length) {
+        throw new Error("No entry changes were provided.");
+      }
+
+      const auditEntries: Array<Record<string, unknown>> = [];
+      if (Object.keys(outwardPrev).length) {
+        sourceTx.editedBy = editor;
+        sourceTx.editedAt = editedAt;
+        sourceTx.editHistory.push({ editedBy: editor, editedAt, previousValues: outwardPrev, newValues: outwardNext });
+        await sourceTx.save({ session });
+        auditEntries.push({
+          transactionId: sourceTx._id, stackCardId: newSourceCard._id, action: "EDIT",
+          actor: { userId: editor.id, fullName: editor.fullName }, occurredAt: editedAt,
+          previousValues: outwardPrev, newValues: outwardNext
+        });
+      }
+      if (Object.keys(inwardPrev).length) {
+        inwardTx.editedBy = editor;
+        inwardTx.editedAt = editedAt;
+        inwardTx.editHistory.push({ editedBy: editor, editedAt, previousValues: inwardPrev, newValues: inwardNext });
+        await inwardTx.save({ session });
+        auditEntries.push({
+          transactionId: inwardTx._id, stackCardId: newDestCard._id, action: "EDIT",
+          actor: { userId: editor.id, fullName: editor.fullName }, occurredAt: editedAt,
+          previousValues: inwardPrev, newValues: inwardNext
+        });
+      }
+
+      const cardsToCheck = new Map<string, {
+        card: typeof oldSourceCard;
+        qtyType: string;
+        packWeight: number;
+        label: string;
+      }>();
+      cardsToCheck.set(String(oldSourceCard._id), {
+        card: oldSourceCard, qtyType: oldSourceMaterial.qtyType, packWeight: oldSourceMaterial.packWeight,
+        label: `source BIN ${oldSourceCard.binNo}`
+      });
+      cardsToCheck.set(String(newSourceCard._id), {
+        card: newSourceCard, qtyType: sourceMaterial.qtyType, packWeight: sourceMaterial.packWeight,
+        label: `source BIN ${newSourceCard.binNo}`
+      });
+      cardsToCheck.set(String(oldDestCard._id), {
+        card: oldDestCard, qtyType: oldDestMaterial.qtyType, packWeight: oldDestMaterial.packWeight,
+        label: `destination BIN ${oldDestCard.binNo}`
+      });
+      cardsToCheck.set(String(newDestCard._id), {
+        card: newDestCard, qtyType: conversionMaterial.qtyType, packWeight: conversionMaterial.packWeight,
+        label: `destination BIN ${newDestCard.binNo}`
+      });
+
+      const timelineChecks = [];
+      for (const entry of Array.from(cardsToCheck.values())) {
+        const rows = await Transaction.find(associatedTransactionFilter({
+          stackCardId: entry.card._id,
+          plantCode: entry.card.plantCode,
+          binNo: entry.card.binNo,
+          materialId: entry.card.materialId,
+          category: entry.card.category
+        }, entry.card._id)).session(session).lean();
+        timelineChecks.push({
+          label: entry.label,
+          qtyType: entry.qtyType,
+          packWeight: entry.packWeight,
+          rows
+        });
+      }
+      assertConversionTimelinesNonNegative(timelineChecks);
+
+      await TransactionAudit.create(auditEntries, { session, ordered: true });
+      updated = sourceTx;
+    });
+  } finally {
+    await session.endSession();
+  }
+  return NextResponse.json({ item: updated });
+}
+
 async function patchHandler(request: Request, context: Context) {
   try {
     const user = await requireUser("inventory");
@@ -75,10 +419,11 @@ async function patchHandler(request: Request, context: Context) {
     if (!target) throw new Error("Transaction not found.");
     allowedPlantFilter(user, target.plantCode);
     assertTransactionEditAccess(user.role, user.id, target);
+    const rawBody = await request.json();
     if (isConversionTransaction(target)) {
-      throw new Error("Conversion transactions cannot be edited. Delete the source Outward and record the conversion again.");
+      return await patchConversionHandler(user, target, rawBody);
     }
-    const input = editSchema.parse(await request.json());
+    const input = editSchema.parse(rawBody);
     if (user.role !== "admin" && "plantCode" in input) {
       throw new Error("FORBIDDEN");
     }
@@ -985,5 +1330,6 @@ async function deleteHandler(request: Request, context: Context) {
   } catch (error) { return apiError(error); }
 }
 
+export const GET = withApiResponse(getHandler);
 export const PATCH = withApiResponse(patchHandler);
 export const DELETE = withApiResponse(deleteHandler);

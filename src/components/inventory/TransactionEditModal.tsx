@@ -3,11 +3,14 @@ import useSWR from "swr";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { api, fetcher } from "@/lib/client";
+import { api, fetcher, fmt } from "@/lib/client";
 import { adjustLastTransferAllocation, calculateBinTransfer } from "@/lib/binTransfer";
 import { convertQuantity } from "@/lib/weightCalc";
 import { Material, StackCard, StockOptions, TransitTypeRecord, Tx } from "@/types";
-import { isBinToBinTransfer, isInternalTransfer, normalizeTransitType } from "@/lib/transitType";
+import { isBinToBinTransfer, isConversionMaterialAllowed, isInternalTransfer, normalizeTransitType } from "@/lib/transitType";
+import { isConversionDestination, isConversionTransaction } from "@/lib/transactionDeletion";
+import { isMaterialAssignedToPlant } from "@/lib/materialPlants";
+import { useStockOptions } from "@/hooks/useStock";
 import Modal from "@/components/common/Modal";
 import Field, { inputClass, selectClass } from "@/components/common/Field";
 import { useI18n } from "@/i18n";
@@ -30,7 +33,237 @@ type TransferEditData = {
   allocations: Array<{ destinationStackCardId: string; qty: number }>;
 };
 
-export default function TransactionEditModal({ transaction, onClose, onSaved }: { transaction: Tx; options?: StockOptions; onClose: () => void; onSaved: () => void }) {
+type ConversionPairTx = Tx & { conversionStackCardId?: string };
+
+function ConversionEditLoader({ transaction, options, onClose, onSaved }: { transaction: Tx; options?: StockOptions; onClose: () => void; onSaved: () => void }) {
+  const { t } = useI18n();
+  const isInward = isConversionDestination(transaction);
+  const pairKey = isInward ? `/api/transactions/${encodeURIComponent(transaction._id)}` : null;
+  const { data, error, isLoading } = useSWR<{ item: ConversionPairTx }>(pairKey, fetcher);
+  const outward = isInward ? data?.item : (transaction as ConversionPairTx);
+
+  if (isInward && (isLoading || !outward)) {
+    return <Modal title={t("Edit {type} entry", { type: t("CONVERSION") })} subtitle={`${transaction.plantCode} · ${transaction.binNo}`} onClose={onClose} wide footer={<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><button type="button" onClick={onClose} className="min-h-11 rounded-xl border border-line px-5 text-sm font-semibold">{t("Cancel")}</button></div>}>
+      {error ? <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error.message}</p> : <p className="py-6 text-center text-sm text-slate-500">{t("Loading conversion details…")}</p>}
+    </Modal>;
+  }
+  return <ConversionTransactionEditForm transaction={outward!} options={options} onClose={onClose} onSaved={onSaved}/>;
+}
+
+function ConversionTransactionEditForm({ transaction, options: suppliedOptions, onClose, onSaved }: { transaction: ConversionPairTx; options?: StockOptions; onClose: () => void; onSaved: () => void }) {
+  const { t } = useI18n();
+  const { data: loadedOptions } = useStockOptions("inventory");
+  const options = suppliedOptions || loadedOptions;
+  const currentMaterial = getMaterial(transaction);
+  const currentMaterialId = currentMaterial?._id || (typeof transaction.materialId === "string" ? transaction.materialId : "");
+  const initialConversionMaterialId = typeof transaction.conversionMaterialId === "object"
+    ? transaction.conversionMaterialId._id
+    : (transaction.conversionMaterialId || "");
+  const [values, setValues] = useState({
+    binNo: transaction.binNo,
+    stackCardId: transaction.stackCardId || "",
+    dateTime: localDateTime(transaction.dateTime),
+    qty: String(transaction.qty),
+    conversionMaterialId: initialConversionMaterialId,
+    conversionBinNo: transaction.conversionBinNo || "",
+    conversionStackCardId: transaction.conversionStackCardId || ""
+  });
+  const [busy, setBusy] = useState(false);
+
+  const binsKey = `/api/stack-cards?view=bins&plantCode=${encodeURIComponent(transaction.plantCode)}`;
+  const { data: binData, error: binError, isLoading: binsLoading } = useSWR<BinResult>(binsKey, fetcher);
+  const bins = binData?.bins || [];
+  const cardKey = values.binNo
+    ? `/api/stack-cards?plantCode=${encodeURIComponent(transaction.plantCode)}&binNo=${encodeURIComponent(values.binNo)}`
+    : null;
+  const { data: cardData, error: cardError, isLoading: cardsLoading } = useSWR<CardResult>(cardKey, fetcher);
+  const cards = cardData?.items || [];
+  const selectedCard = cards.find(card => card._id === values.stackCardId);
+  const selectedMaterial = selectedCard && typeof selectedCard.materialId === "object" ? selectedCard.materialId : currentMaterial;
+  const selectedSourceMaterialId = selectedCard
+    ? String(typeof selectedCard.materialId === "object" ? selectedCard.materialId._id : selectedCard.materialId)
+    : currentMaterialId;
+
+  useEffect(() => {
+    if (cardsLoading || cardError || cards.some(card => card._id === values.stackCardId)) return;
+    const matching = cards.find(card => card._id === transaction.stackCardId) || cards.find(card =>
+      String(typeof card.materialId === "object" ? card.materialId._id : card.materialId) === currentMaterialId
+    );
+    if (matching) setValues(current => ({ ...current, stackCardId: matching._id }));
+  }, [cardError, cards, cardsLoading, currentMaterialId, transaction.stackCardId, values.stackCardId]);
+
+  const plantMaterials = (options?.materials || []).filter(material =>
+    isMaterialAssignedToPlant(material, transaction.plantCode) && material.active !== false
+  );
+  const conversionMaterials = plantMaterials.filter(material =>
+    isConversionMaterialAllowed(selectedSourceMaterialId, material._id)
+  );
+  const selectedConversionMaterial = conversionMaterials.find(material => material._id === values.conversionMaterialId) ||
+    (typeof transaction.conversionMaterialId === "object" && transaction.conversionMaterialId._id === values.conversionMaterialId
+      ? transaction.conversionMaterialId
+      : undefined);
+
+  const conversionBinsKey = values.conversionMaterialId
+    ? `/api/stack-cards?view=bins&plantCode=${encodeURIComponent(transaction.plantCode)}&materialId=${encodeURIComponent(values.conversionMaterialId)}`
+    : null;
+  const { data: conversionBinsData, error: conversionBinsError, isLoading: conversionBinsLoading } =
+    useSWR<BinResult>(conversionBinsKey, fetcher);
+  const conversionBins = conversionBinsData?.bins || [];
+
+  const conversionCardKey = values.conversionBinNo
+    ? `/api/stack-cards?plantCode=${encodeURIComponent(transaction.plantCode)}&binNo=${encodeURIComponent(values.conversionBinNo)}`
+    : null;
+  const { data: conversionCardData, error: conversionCardError, isLoading: conversionCardsLoading } =
+    useSWR<CardResult>(conversionCardKey, fetcher);
+  const conversionCards = (conversionCardData?.items || []).filter(card => {
+    const matId = typeof card.materialId === "object" ? card.materialId._id : card.materialId;
+    return String(matId) === values.conversionMaterialId;
+  });
+
+  useEffect(() => {
+    if (!conversionCards.length || conversionCards.some(card => card._id === values.conversionStackCardId)) return;
+    const preferred = conversionCards.find(card => card._id === transaction.conversionStackCardId) || conversionCards[0];
+    if (preferred) setValues(current => ({ ...current, conversionStackCardId: preferred._id }));
+  }, [conversionCards, transaction.conversionStackCardId, values.conversionStackCardId]);
+
+  const quantity = Number(values.qty);
+  const convertedPreview = useMemo(() => {
+    if (!selectedMaterial || !selectedConversionMaterial || !Number.isFinite(quantity) || quantity <= 0) {
+      return { value: null as number | null, error: "" };
+    }
+    try {
+      return { value: convertQuantity(quantity, selectedMaterial, selectedConversionMaterial), error: "" };
+    } catch (error) {
+      return { value: null, error: error instanceof Error ? error.message : t("Cannot convert this material quantity.") };
+    }
+  }, [quantity, selectedConversionMaterial, selectedMaterial, t]);
+
+  const canSubmit = !busy &&
+    !binsLoading && !binError &&
+    !cardsLoading && !cardError &&
+    !conversionBinsLoading && !conversionBinsError &&
+    !conversionCardsLoading && !conversionCardError &&
+    Boolean(selectedCard && selectedMaterial && selectedConversionMaterial) &&
+    Number.isFinite(quantity) && quantity > 0 &&
+    Boolean(values.conversionBinNo && conversionBins.includes(values.conversionBinNo)) &&
+    (!conversionCards.length || Boolean(values.conversionStackCardId)) &&
+    !convertedPreview.error;
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedCard || !selectedMaterial || !selectedConversionMaterial) {
+      toast.error(t("Select a conversion material and an available BIN."));
+      return;
+    }
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      toast.error(t("Enter a valid outward quantity."));
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload: Record<string, unknown> = {};
+      if (selectedCard._id !== transaction.stackCardId) payload.stackCardId = selectedCard._id;
+      const dateTime = new Date(values.dateTime);
+      if (Number.isNaN(dateTime.getTime())) throw new Error(t("Enter a valid date and time."));
+      if (dateTime.getTime() !== new Date(transaction.dateTime).getTime()) payload.dateTime = dateTime.toISOString();
+      if (quantity !== transaction.qty) payload.qty = quantity;
+      if (values.conversionMaterialId !== initialConversionMaterialId) payload.conversionMaterialId = values.conversionMaterialId;
+      if (values.conversionBinNo !== (transaction.conversionBinNo || "")) payload.conversionBinNo = values.conversionBinNo;
+      if (values.conversionStackCardId && values.conversionStackCardId !== (transaction.conversionStackCardId || "")) {
+        payload.conversionStackCardId = values.conversionStackCardId;
+      }
+      if (!Object.keys(payload).length) {
+        toast.error(t("No entry changes were provided."));
+        return;
+      }
+      await api(`/api/transactions/${encodeURIComponent(transaction._id)}`, "PATCH", payload);
+      toast.success(t("Entry updated."));
+      onSaved();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("Could not update entry."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Modal title={t("Edit {type} entry", { type: t("CONVERSION") })} subtitle={`${transaction.plantCode} · ${transaction.binNo}`} onClose={onClose} wide footer={<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><button type="button" onClick={onClose} className="min-h-11 rounded-xl border border-line px-5 text-sm font-semibold">{t("Cancel")}</button><button form="conversion-transaction-edit" disabled={!canSubmit} className="min-h-11 rounded-xl bg-forest px-5 text-sm font-semibold text-white disabled:opacity-50">{busy ? t("Saving…") : t("Save changes")}</button></div>}>
+    <form id="conversion-transaction-edit" onSubmit={save} className="grid gap-4 sm:grid-cols-2">
+      <Field label="BIN Number" required>
+        <select required disabled={binsLoading || Boolean(binError)} value={values.binNo} onChange={event => setValues(current => ({ ...current, binNo: event.target.value, stackCardId: "" }))} className={selectClass}>
+          <option value="">{binsLoading ? t("Loading BINs…") : t("Select BIN")}</option>
+          {bins.map(bin => <option key={bin} value={bin}>{bin}</option>)}
+        </select>
+        {binError && <p role="alert" className="mt-1 text-xs text-red-600">{binError.message}</p>}
+      </Field>
+      <Field label="Material (Category)" required>
+        <select required disabled={!values.binNo || cardsLoading || Boolean(cardError) || !cards.length} value={values.stackCardId}
+          onChange={event => setValues(current => ({ ...current, stackCardId: event.target.value }))} className={selectClass}>
+          <option value="">{cardsLoading ? t("Loading Stack Cards…") : t("Select material")}</option>
+          {cards.map(card => {
+            const material = typeof card.materialId === "object" ? card.materialId : null;
+            return <option key={card._id} value={card._id}>{material?.materialCode || ""} · {material?.materialName || t("Material")} ({card.category})</option>;
+          })}
+        </select>
+        {cardError && <p role="alert" className="mt-1 text-xs text-red-600">{cardError.message}</p>}
+      </Field>
+      <Field label="Date and time" required>
+        <input required type="datetime-local" value={values.dateTime} onChange={event => setValues(current => ({ ...current, dateTime: event.target.value }))} className={inputClass}/>
+      </Field>
+      <Field label="Transit Type" required>
+        <input disabled value={transaction.transitType || "CONVERSION"} className={`${inputClass} bg-slate-100 text-slate-500`}/>
+      </Field>
+      <Field label={`Outward Qty${selectedMaterial ? ` (${selectedMaterial.qtyType})` : ""}`} required>
+        <input required min="0.001" step="any" type="number" value={values.qty} onChange={event => setValues(current => ({ ...current, qty: event.target.value }))} className={inputClass}/>
+      </Field>
+      <Field label="Conversion Material" required>
+        <select required disabled={!conversionMaterials.length} value={values.conversionMaterialId}
+          onChange={event => setValues(current => ({ ...current, conversionMaterialId: event.target.value, conversionBinNo: "", conversionStackCardId: "" }))} className={selectClass}>
+          <option value="">{t("Select conversion material")}</option>
+          {conversionMaterials.map(material => <option key={material._id} value={material._id}>{material.materialCode} · {material.materialName}</option>)}
+        </select>
+      </Field>
+      <Field label="BIN Selection" required>
+        <select required disabled={!values.conversionMaterialId || conversionBinsLoading || Boolean(conversionBinsError) || !conversionBins.length}
+          value={values.conversionBinNo}
+          onChange={event => setValues(current => ({ ...current, conversionBinNo: event.target.value, conversionStackCardId: "" }))} className={selectClass}>
+          <option value="">{!values.conversionMaterialId ? t("Select conversion material first")
+            : conversionBinsLoading ? t("Loading BINs…")
+              : conversionBinsError ? t("Unable to load BINs")
+                : !conversionBins.length ? t("No BINs available for this conversion material")
+                  : t("Select BIN")}</option>
+          {conversionBins.map(bin => <option key={bin} value={bin}>{bin}</option>)}
+        </select>
+        {conversionBinsError && <p role="alert" className="mt-1 text-xs text-red-600">{conversionBinsError.message}</p>}
+      </Field>
+      <Field label="Target Category" required>
+        <select required disabled={!values.conversionBinNo || conversionCardsLoading || Boolean(conversionCardError) || !conversionCards.length}
+          value={values.conversionStackCardId}
+          onChange={event => setValues(current => ({ ...current, conversionStackCardId: event.target.value }))} className={selectClass}>
+          <option value="">{conversionCardsLoading ? t("Loading Stack Cards…") : t("Select category")}</option>
+          {conversionCards.map(card => <option key={card._id} value={card._id}>{card.category}</option>)}
+        </select>
+        {conversionCardError && <p role="alert" className="mt-1 text-xs text-red-600">{conversionCardError.message}</p>}
+      </Field>
+      {convertedPreview.value !== null && selectedConversionMaterial && (
+        <p className="rounded-xl bg-canvas px-3 py-2 text-xs text-slate-600 sm:col-span-2">
+          {t("Converted Qty")}: <strong>{fmt(convertedPreview.value)} {selectedConversionMaterial.qtyType}</strong>
+        </p>
+      )}
+      {convertedPreview.error && (
+        <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700 sm:col-span-2">{convertedPreview.error}</p>
+      )}
+    </form>
+  </Modal>;
+}
+
+export default function TransactionEditModal({ transaction, options, onClose, onSaved }: { transaction: Tx; options?: StockOptions; onClose: () => void; onSaved: () => void }) {
+  if (isConversionTransaction(transaction)) {
+    return <ConversionEditLoader transaction={transaction} options={options} onClose={onClose} onSaved={onSaved}/>;
+  }
+  return <StandardTransactionEditModal transaction={transaction} onClose={onClose} onSaved={onSaved}/>;
+}
+
+function StandardTransactionEditModal({ transaction, onClose, onSaved }: { transaction: Tx; options?: StockOptions; onClose: () => void; onSaved: () => void }) {
   const { t } = useI18n();
   const currentMaterial = getMaterial(transaction);
   const currentMaterialId = currentMaterial?._id || (typeof transaction.materialId === "string" ? transaction.materialId : "");

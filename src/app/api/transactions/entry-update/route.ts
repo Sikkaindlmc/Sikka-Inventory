@@ -70,6 +70,7 @@ async function getHandler(request: Request) {
     const [items, total] = await Promise.all([
       Transaction.find(filter)
         .populate("materialId", "materialCode materialName qtyType packWeight loose")
+        .populate("conversionMaterialId", "materialCode materialName qtyType packWeight loose")
         .sort({ dateTime: -1, _id: -1 })
         .skip((input.page - 1) * input.limit)
         .limit(input.limit)
