@@ -1,8 +1,8 @@
 {
-  "versionCode": 1,
-  "versionName": "1.0.0",
-  "apkUrl": "https://inventory.sikkaind.com/downloads/SikkaInventory-v1.0.0.apk",
-  "sha256": "be2d28e08bb7710974d4274ec8d45699b6954a383070bd8c41db2fd4fd64cb60",
+  "versionCode": 2,
+  "versionName": "1.0.1",
+  "apkUrl": "https://inventory.sikkaind.com/downloads/SikkaInventory-v1.0.1.apk",
+  "sha256": "515476688bd739e50dcb460a99788f59ca6f363f7ea5e9d16530f5ed9daa5aca",
   "force": false,
-  "notes": "Initial release"
+  "notes": "Stock card download fix and device notifications"
 }

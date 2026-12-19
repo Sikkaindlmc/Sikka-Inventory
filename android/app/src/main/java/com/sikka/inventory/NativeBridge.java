@@ -14,6 +14,7 @@ import android.provider.MediaStore;
 import android.webkit.JavascriptInterface;
 import android.widget.Toast;
 
+import androidx.annotation.RequiresApi;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -25,6 +26,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.util.Base64;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -98,6 +100,7 @@ final class NativeBridge {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private Uri saveWithMediaStore(byte[] bytes, String fileName, String mimeType) throws Exception {
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
@@ -204,6 +207,6 @@ final class NativeBridge {
     private static String safeFileName(String value) {
         String name = value == null ? "" : value.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
         if (name.isEmpty()) return "sikka-download.pdf";
-        return name.endsWith(".pdf") || name.toLowerCase().endsWith(".pdf") ? name : name + ".pdf";
+        return name.endsWith(".pdf") || name.toLowerCase(Locale.ROOT).endsWith(".pdf") ? name : name + ".pdf";
     }
 }

@@ -19,5 +19,9 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
-# Capacitor loads bridge classes dynamically. Keep the native update checker entry points.
+# Capacitor loads bridge classes dynamically. Keep the native update checker and JS bridge entry points.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.sikka.inventory.NativeBridge { *; }
 -keep class com.sikka.inventory.NativeUpdateManager { *; }

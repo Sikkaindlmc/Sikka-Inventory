@@ -32,10 +32,10 @@ android {
 
     signingConfigs {
         release {
-            def storeFilePath = System.getenv("SIKKA_KEYSTORE_FILE")
+            def storeFilePath = System.getenv("SIKKA_KEYSTORE_FILE")?.trim()
             def storePasswordValue = System.getenv("SIKKA_KEYSTORE_PASSWORD")
             def keyPasswordValue = System.getenv("SIKKA_KEY_PASSWORD")
-            if (storeFilePath && storePasswordValue && keyPasswordValue) {
+            if (storeFilePath && storePasswordValue?.trim() && keyPasswordValue?.trim()) {
                 storeFile = file(storeFilePath)
                 storePassword = storePasswordValue
                 keyAlias = "sikka-inventory"
@@ -45,6 +45,39 @@ android {
     }
 
     buildTypes.release.signingConfig = signingConfigs.release
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    def needsReleaseSigning = taskGraph.allTasks.any { task ->
+        task.project == project && (
+            task.name == "assembleRelease" ||
+            task.name == "bundleRelease" ||
+            task.name == "packageRelease" ||
+            task.name == "validateSigningRelease" ||
+            task.name == "signReleaseBundle" ||
+            task.name == "installRelease"
+        )
+    }
+    if (needsReleaseSigning) {
+        def storeFilePath = System.getenv("SIKKA_KEYSTORE_FILE")?.trim()
+        def storePasswordValue = System.getenv("SIKKA_KEYSTORE_PASSWORD")
+        def keyPasswordValue = System.getenv("SIKKA_KEY_PASSWORD")
+        def missing = []
+        if (!storeFilePath) missing << "SIKKA_KEYSTORE_FILE"
+        if (!storePasswordValue?.trim()) missing << "SIKKA_KEYSTORE_PASSWORD"
+        if (!keyPasswordValue?.trim()) missing << "SIKKA_KEY_PASSWORD"
+        if (!missing.isEmpty()) {
+            throw new GradleException(
+                "Release signing env variable(s) missing or empty: ${missing.join(', ')}. " +
+                "Set them in the environment before running a release build."
+            )
+        }
+        if (!file(storeFilePath).isFile()) {
+            throw new GradleException(
+                "Release keystore file not found at path specified by SIKKA_KEYSTORE_FILE."
+            )
+        }
+    }
 }
 
 dependencies {

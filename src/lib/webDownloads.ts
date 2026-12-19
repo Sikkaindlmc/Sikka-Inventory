@@ -132,7 +132,8 @@ export async function downloadFileFromUrl(url: string, fileName: string, mimeTyp
     let binary = "";
     const chunkSize = 0x8000;
     for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-      binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+      const chunk = bytes.subarray(offset, offset + chunkSize);
+      binary += String.fromCharCode.apply(null, Array.from(chunk));
     }
     window.SikkaNative.download(JSON.stringify({
       base64: btoa(binary),
