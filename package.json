@@ -7,7 +7,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "android:add": "cap add android",
+    "android:sync": "cap sync android",
+    "android:open": "cap open android",
     "pwa:assets": "node scripts/generate-pwa-assets.mjs",
+    "android:icons": "node scripts/generate-android-icons.mjs",
     "db:init": "tsx scripts/init-db.ts",
     "materials:migrate-pack-weight": "tsx scripts/migrate-material-pack-weight.ts",
     "text:migrate-uppercase": "tsx scripts/migrate-uppercase-text.ts",
@@ -16,6 +20,8 @@
     "test": "tsx --test tests/stockFlows.test.ts tests/apiClient.test.ts tests/modelIndexes.test.ts tests/pwaManifest.test.ts tests/permissions.test.ts tests/uppercaseText.test.ts tests/webDownloads.test.ts"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
     "@fontsource/noto-sans-devanagari": "^5.3.0",
     "@react-pdf/renderer": "^4.9.2",
     "bcryptjs": "^2.4.3",
@@ -32,6 +38,7 @@
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^22.10.5",
     "@types/react": "^18.3.18",
