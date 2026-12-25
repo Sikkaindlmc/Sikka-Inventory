@@ -18,10 +18,11 @@ type Props = {
   binNo?: string;
   materialId?: string;
   purpose?: "reports";
+  financialYear?: string;
   onClose: () => void;
 };
 
-export default function StackCardPreviewModal({ stackCardId, plantCode, binNo, materialId, purpose, onClose }: Props) {
+export default function StackCardPreviewModal({ stackCardId, plantCode, binNo, materialId, purpose, financialYear, onClose }: Props) {
   const { t } = useI18n();
   const detailQuery = new URLSearchParams({
     ...(purpose ? { purpose } : {})
@@ -30,7 +31,7 @@ export default function StackCardPreviewModal({ stackCardId, plantCode, binNo, m
   const key = stackCardId
     ? `/api/stack-cards/${encodeURIComponent(stackCardId)}${detailQueryString ? `?${detailQueryString}` : ""}`
     : plantCode && binNo && materialId
-      ? `/api/reports/stack-card?plantCode=${encodeURIComponent(plantCode)}&binNo=${encodeURIComponent(binNo)}&materialId=${encodeURIComponent(materialId)}`
+      ? `/api/reports/stack-card?financialYear=${encodeURIComponent(financialYear || "2026-27")}&plantCode=${encodeURIComponent(plantCode)}&binNo=${encodeURIComponent(binNo)}&materialId=${encodeURIComponent(materialId)}`
       : null;
   const { data, error, isLoading, isValidating, mutate } = useSWR<PreviewData>(key, fetcher, { shouldRetryOnError: false });
   const cards = data ? ("items" in data ? data.items : [data]) : [];
@@ -77,7 +78,7 @@ export default function StackCardPreviewModal({ stackCardId, plantCode, binNo, m
           data={cards}
           downloadUrl={stackCardId
             ? `/api/stack-cards/${encodeURIComponent(stackCardId)}/pdf?${new URLSearchParams(purpose ? { purpose } : {}).toString()}`
-            : `/api/reports/stack-card/pdf?plantCode=${encodeURIComponent(plantCode || "")}&binNo=${encodeURIComponent(binNo || "")}&materialId=${encodeURIComponent(materialId || "")}`}
+            : `/api/reports/stack-card/pdf?financialYear=${encodeURIComponent(financialYear || "2026-27")}&plantCode=${encodeURIComponent(plantCode || "")}&binNo=${encodeURIComponent(binNo || "")}&materialId=${encodeURIComponent(materialId || "")}`}
           onClose={onClose}
         />
       </>}

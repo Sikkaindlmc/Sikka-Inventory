@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import UserAvatar from "@/components/layout/UserAvatar";
 import { notifyNativeAuthenticated } from "@/lib/webDownloads";
+import { FinancialYearProvider } from "@/components/common/FinancialYearProvider";
 
 export default function AppLayout({ children }: { children: ReactNode }) {
   const { user, isUnauthorized, mutate } = useAuth();
@@ -45,7 +46,9 @@ export default function AppLayout({ children }: { children: ReactNode }) {
       <nav className="flex-1 space-y-1 px-3 py-5">{allowedLinks(user).map(item => { const Icon = item.icon; return <button key={item.path} onClick={() => { setDrawer(false); router.push(item.path); }} className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-slate-600"><Icon size={18}/>{t(item.title)}</button>; })}</nav>
       <div className="border-t border-line p-4"><div className="mb-2 flex items-center gap-2 text-sm font-semibold"><UserAvatar user={user} className="h-8 w-8"/>{user.fullName}</div><button onClick={logout} className="flex h-11 items-center gap-2 text-sm text-slate-500"><LogOut size={17}/>{t("Sign out")}</button></div>
     </div></div>}
-    <div className="min-h-[100dvh] bg-canvas lg:pl-[248px]"><Header user={user} onMenu={() => setDrawer(true)} onLogout={() => { void logout(); }}/><main className="mx-auto max-w-[1500px] px-4 pb-28 pt-6 sm:px-7 sm:pt-8 lg:pb-10">{children}</main></div>
+    <FinancialYearProvider>
+      <div className="min-h-[100dvh] bg-canvas lg:pl-[248px]"><Header user={user} onMenu={() => setDrawer(true)} onLogout={() => { void logout(); }}/><main className="mx-auto max-w-[1500px] px-4 pb-28 pt-6 sm:px-7 sm:pt-8 lg:pb-10">{children}</main></div>
+    </FinancialYearProvider>
     <MobileNav user={user}/>
   </div>;
 }

@@ -10,8 +10,10 @@ import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter } from "@/lib/materialPlants";
 import { stockBalanceAccumulators } from "@/lib/stockAggregation";
 import { openingQuantitySchema } from "@/lib/openingQuantity";
+import { resolveUserFinancialYear, financialYearBounds } from "@/lib/financialYear";
 
 const createSchema = z.object({
+  financialYear: z.string().optional(),
   plantCode: z.string().trim().min(1),
   binNo: z.string().trim().regex(/^[A-Za-z]*[0-9]+$/),
   materialId: z.string().min(1),
@@ -30,6 +32,7 @@ async function getHandler(request: Request) {
     const purpose = url.searchParams.get("purpose");
     const user = await requireUser(purpose === "reports" ? "reports" : "inventory");
     await connectDB();
+    const financialYear = resolveUserFinancialYear(user, url.searchParams.get("financialYear") || undefined);
     const view = url.searchParams.get("view") || "";
     const check = url.searchParams.get("checkDuplicate");
     const plantCode = normalizePlantCode(url.searchParams.get("plantCode") || "");
@@ -51,12 +54,16 @@ async function getHandler(request: Request) {
       const excludeId = url.searchParams.get("excludeId");
       const duplicate = await StackCard.exists({
         ...stackCardDuplicateFields(canonicalBin, material.materialCode, url.searchParams.get("category") || ""),
+        financialYear,
         ...(excludeId ? { _id: { $ne: excludeId } } : {})
       });
       return NextResponse.json({ exists: Boolean(duplicate) });
     }
 
-    const filter: Record<string, unknown> = { ...allowedPlantFilter(user, plantCode || undefined) };
+    const filter: Record<string, unknown> = {
+      ...allowedPlantFilter(user, plantCode || undefined),
+      financialYear
+    };
     if (materialId) {
       if (!mongoose.Types.ObjectId.isValid(materialId)) throw new Error("Choose a valid material.");
       filter.materialId = new mongoose.Types.ObjectId(materialId);
@@ -96,6 +103,7 @@ async function getHandler(request: Request) {
         { $match: {
           isDeleted: { $ne: true },
           $or: cards.map(card => ({
+            financialYear: card.financialYear,
             plantCode: card.plantCode,
             binNo: card.binNo,
             materialId: card.materialId,
@@ -127,6 +135,11 @@ async function postHandler(request: Request) {
     const user = await requireUser("inventory");
     const input = createSchema.parse(await request.json());
     const plantCode = normalizePlantCode(input.plantCode);
+    const financialYear = resolveUserFinancialYear(user, input.financialYear);
+    const fyBounds = financialYearBounds(financialYear);
+    if (input.openingDateTime < fyBounds.start || input.openingDateTime >= fyBounds.end) {
+      throw new Error("Opening date must be within the selected Financial Year.");
+    }
     if (user.role !== "admin" && !user.accessPlants.includes(plantCode)) throw new Error("FORBIDDEN");
     if (!mongoose.Types.ObjectId.isValid(input.materialId)) throw new Error("Choose a valid material.");
     if (!mongoose.Types.ObjectId.isValid(input.categoryId)) throw new Error("Choose a valid Category Master category.");
@@ -152,21 +165,24 @@ async function postHandler(request: Request) {
         if (!range) throw new Error("BIN number is not registered for this plant.");
         const binNo = formatBinCode(parsedBin.prefix, parsedBin.sequence, parseBinCode(range.from).suffixWidth);
         const duplicateFields = stackCardDuplicateFields(binNo, material.materialCode, category.categoryName);
-        if (await StackCard.exists(duplicateFields).session(session)) throw new Error(STACK_CARD_DUPLICATE_MESSAGE);
+        if (await StackCard.exists({ ...duplicateFields, financialYear }).session(session)) throw new Error(STACK_CARD_DUPLICATE_MESSAGE);
         const cardId = new mongoose.Types.ObjectId();
         const [card] = await StackCard.create([{
           _id: cardId, plantCode, binNo, binPrefix: parsedBin.prefix, binSequence: parsedBin.sequence,
+          financialYear,
           materialId: material._id, categoryId: category._id, category: category.categoryName, qtyType: material.qtyType,
-          openingQty: input.openingQty, openingDateTime: input.openingDateTime,
+          openingQty: input.openingQty, closingQty: input.openingQty, openingDateTime: input.openingDateTime,
           ...duplicateFields,
           createdBy: { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName }
         }], { session });
         await Transaction.create([{
           type: "OPENING", stackCardId: card._id, plantCode, binNo,
+          financialYear,
           binPrefix: parsedBin.prefix, binSequence: parsedBin.sequence,
           materialId: material._id, category: category.categoryName, qty: input.openingQty,
           truckNo: "", documentNo: "", dateTime: input.openingDateTime,
-          createdBy: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName }
+          createdBy: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName },
+          supervisorName: user.fullName
         }], { session });
         response = { item: card };
       });

@@ -41,7 +41,7 @@ export function formatStackCardWeightMT(value: number) {
 }
 
 export function latestActionFullName(tx: Tx) {
-  return tx.editedBy?.fullName || tx.createdBy.fullName;
+  return tx.supervisorName || tx.editedBy?.fullName || tx.createdBy.fullName;
 }
 
 function formatStackCardDocumentNo(tx: Tx) {

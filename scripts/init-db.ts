@@ -9,11 +9,15 @@ import { Plant } from "../src/models/Plant";
 import { QtyType } from "../src/models/QtyType";
 import { StockLock, Transaction } from "../src/models/Transaction";
 import { User } from "../src/models/User";
+import { StackCard } from "../src/models/StackCard";
+import { FinancialYear } from "../src/models/FinancialYear";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
 
 const models = [
   { model: User, name: "users" },
+  { model: StackCard, name: "stackcards" },
+  { model: FinancialYear, name: "financial_years" },
   { model: Plant, name: "plants" },
   { model: Material, name: "materials" },
   { model: BinRange, name: "binranges" },

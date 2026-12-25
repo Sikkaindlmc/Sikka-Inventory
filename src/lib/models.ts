@@ -8,5 +8,6 @@ export { Category } from "@/models/Category";
 export { CategoryMaster } from "@/models/CategoryMaster";
 export { CategoryMasterAudit } from "@/models/CategoryMasterAudit";
 export { Transaction, StockLock } from "@/models/Transaction";
+export { FinancialYear } from "@/models/FinancialYear";
 export { TransactionAudit } from "@/models/TransactionAudit";
 export { TransitTypeEntry } from "@/models/TransitType";

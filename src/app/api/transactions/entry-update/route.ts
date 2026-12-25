@@ -7,8 +7,10 @@ import { parseBinCode } from "@/lib/binCode";
 import { StackCard, Transaction } from "@/lib/models";
 import { associatedTransactionFilter } from "@/lib/transactionDeletion";
 import { withApiResponse } from "@/lib/apiResponse";
+import { resolveUserFinancialYear } from "@/lib/financialYear";
 
 const querySchema = z.object({
+  financialYear: z.string().optional(),
   plantCode: z.string().trim().min(1),
   binNo: z.string().trim().min(1),
   stackCardId: z.string().regex(/^[a-fA-F0-9]{24}$/),
@@ -27,6 +29,7 @@ async function getHandler(request: Request) {
     const user = await requireUser("inventory");
     const url = new URL(request.url);
     const input = querySchema.parse(Object.fromEntries(url.searchParams));
+    const financialYear = resolveUserFinancialYear(user, input.financialYear);
     const plantCode = input.plantCode.toUpperCase();
     const bin = parseBinCode(input.binNo);
     await connectDB();
@@ -36,6 +39,7 @@ async function getHandler(request: Request) {
       ...plantFilter,
       _id: new mongoose.Types.ObjectId(input.stackCardId),
       plantCode,
+      financialYear,
       binPrefix: bin.prefix,
       binSequence: bin.sequence
     }).select("_id plantCode binNo").lean();
@@ -51,6 +55,7 @@ async function getHandler(request: Request) {
       }, stackCard._id),
       plantCode,
       binNo: stackCard.binNo,
+      financialYear,
       type: input.inventoryType
     };
     if (user.role !== "admin") filter["createdBy.userId"] = new mongoose.Types.ObjectId(user.id);

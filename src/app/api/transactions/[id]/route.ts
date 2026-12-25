@@ -31,6 +31,9 @@ import {
   isBinTransferDestination, isConversionDestination, isConversionTransaction,
   transactionDeleteConfirmationSchema, transactionLockKey
 } from "@/lib/transactionDeletion";
+import { resolveUserFinancialYear } from "@/lib/financialYear";
+import { recalculateFinancialYearCascade } from "@/lib/financialYearCascade";
+import { isValidIndianTruckNumber, INDIAN_TRUCK_NUMBER_MESSAGE } from "@/lib/vehicleRegistration";
 
 type Context = { params: { id: string } };
 const editSchema = z.object({
@@ -53,7 +56,27 @@ const editSchema = z.object({
   conversionStackCardId: z.string().regex(/^[a-fA-F0-9]{24}$/).transform(value => value.toLowerCase()).optional(),
   truckNo: z.string().trim().max(80).transform(value => value.toUpperCase()).optional(),
   documentNo: z.string().trim().max(80).optional(),
-}).strict().refine(value => Object.keys(value).length > 0, "Provide at least one entry change.");
+}).strict().superRefine((value, ctx) => {
+  if (Object.keys(value).length === 0) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Provide at least one entry change." });
+  }
+  if (value.truckNo && !isInternalTransfer(value.transitType || "") &&
+      !isConversionTransitType(value.transitType || "") &&
+      !isValidIndianTruckNumber(value.truckNo)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: INDIAN_TRUCK_NUMBER_MESSAGE,
+      path: ["truckNo"]
+    });
+  }
+  if (value.transferVehicleNo && !isValidIndianTruckNumber(value.transferVehicleNo)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: INDIAN_TRUCK_NUMBER_MESSAGE,
+      path: ["transferVehicleNo"]
+    });
+  }
+});
 function negativeBalanceMessage(date: Date | string) {
   const formatted = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(date));
   return `This change would make the running balance negative on ${formatted}.`;
@@ -216,6 +239,9 @@ async function patchConversionHandler(
       if (!newSourceCard || newSourceCard.plantCode !== sourceTx.plantCode) {
         throw new Error("Choose a valid source Stack Card for this plant.");
       }
+      if (newSourceCard.financialYear !== sourceTx.financialYear) {
+        throw new Error("The selected source Stack Card must belong to the same Financial Year.");
+      }
       if (!lockedSet.has(String(newSourceCard._id))) {
         throw new Error("Source Stack Card changed while editing. Refresh and retry.");
       }
@@ -267,11 +293,15 @@ async function patchConversionHandler(
           ? oldDestCard
           : await StackCard.findOne({
             plantCode, binNo: nextConversionBinNo, materialId: conversionMaterial._id
+            , financialYear: sourceTx.financialYear
           }).sort({ category: 1, _id: 1 }).session(session);
       if (!newDestCard || newDestCard.plantCode !== plantCode ||
           !newDestCard.materialId.equals(conversionMaterial._id) ||
           (input.conversionBinNo && newDestCard.binNo !== input.conversionBinNo)) {
         throw new Error("Choose a BIN available for the conversion material in this plant.");
+      }
+      if (newDestCard.financialYear !== sourceTx.financialYear) {
+        throw new Error("The selected destination Stack Card must belong to the same Financial Year.");
       }
       if (!lockedSet.has(String(newDestCard._id))) {
         throw new Error("Destination Stack Card changed while editing. Refresh and retry.");
@@ -339,6 +369,7 @@ async function patchConversionHandler(
       if (Object.keys(outwardPrev).length) {
         sourceTx.editedBy = editor;
         sourceTx.editedAt = editedAt;
+        if (user.role !== "admin") sourceTx.supervisorName = user.fullName;
         sourceTx.editHistory.push({ editedBy: editor, editedAt, previousValues: outwardPrev, newValues: outwardNext });
         await sourceTx.save({ session });
         auditEntries.push({
@@ -350,6 +381,7 @@ async function patchConversionHandler(
       if (Object.keys(inwardPrev).length) {
         inwardTx.editedBy = editor;
         inwardTx.editedAt = editedAt;
+        if (user.role !== "admin") inwardTx.supervisorName = user.fullName;
         inwardTx.editHistory.push({ editedBy: editor, editedAt, previousValues: inwardPrev, newValues: inwardNext });
         await inwardTx.save({ session });
         auditEntries.push({
@@ -401,6 +433,14 @@ async function patchConversionHandler(
       assertConversionTimelinesNonNegative(timelineChecks);
 
       await TransactionAudit.create(auditEntries, { session, ordered: true });
+      await recalculateFinancialYearCascade(newSourceCard._id, session);
+      await recalculateFinancialYearCascade(newDestCard._id, session);
+      if (!newSourceCard._id.equals(oldSourceCard._id)) {
+        await recalculateFinancialYearCascade(oldSourceCard._id, session);
+      }
+      if (!newDestCard._id.equals(oldDestCard._id)) {
+        await recalculateFinancialYearCascade(oldDestCard._id, session);
+      }
       updated = sourceTx;
     });
   } finally {
@@ -415,8 +455,9 @@ async function patchHandler(request: Request, context: Context) {
     if (!mongoose.Types.ObjectId.isValid(context.params.id)) throw new Error("Transaction not found.");
     await connectDB();
     const target = await Transaction.findById(context.params.id)
-      .select("stackCardId type plantCode binNo materialId category createdBy.userId transferOutwardId transferDestinationStackCardId conversionOutwardId transitType").lean();
+      .select("financialYear stackCardId type plantCode binNo materialId category qty truckNo documentNo createdBy.userId transferOutwardId transferDestinationStackCardId conversionOutwardId transitType").lean();
     if (!target) throw new Error("Transaction not found.");
+    resolveUserFinancialYear(user, target.financialYear);
     allowedPlantFilter(user, target.plantCode);
     assertTransactionEditAccess(user.role, user.id, target);
     const rawBody = await request.json();
@@ -438,11 +479,21 @@ async function patchHandler(request: Request, context: Context) {
       : null;
     const duplicateLockKeys = target.type === "INWARD" || target.type === "OUTWARD"
       ? Array.from(new Set([
-        transactionDuplicateLockKey(target.type, target.plantCode, target.binNo),
+        transactionDuplicateLockKey(
+          target.type,
+          target.plantCode,
+          target.binNo,
+          target.truckNo,
+          target.documentNo,
+          target.qty
+        ),
         transactionDuplicateLockKey(
           target.type,
           input.plantCode || requestedEntryCardForLock?.plantCode || target.plantCode,
-          requestedEntryCardForLock?.binNo || target.binNo
+          requestedEntryCardForLock?.binNo || target.binNo,
+          input.truckNo ?? target.truckNo,
+          input.documentNo ?? target.documentNo,
+          input.qty ?? target.qty
         )
       ]))
       : [];
@@ -644,23 +695,22 @@ async function patchHandler(request: Request, context: Context) {
         if ((transaction.type === "INWARD" || transaction.type === "OUTWARD") &&
             shouldCheckTransactionDuplicate({
               type: transaction.type, transitType: nextTransitType,
-              truckNo: nextTruckNo, documentNo: nextDocumentNo
+                truckNo: nextTruckNo, documentNo: nextDocumentNo,
+                stackCardId: String(entryCard._id), plantCode, binNo, qty: nextQty
             })) {
           const duplicateValues: DuplicateTransactionValues = {
             type: transaction.type,
             plantCode,
             binNo,
+            stackCardId: String(entryCard._id),
             truckNo: nextTruckNo,
             documentNo: nextDocumentNo,
             qty: nextQty
           };
           const candidates = await Transaction.find({
             _id: { $ne: transaction._id },
-            type: transaction.type,
             isDeleted: { $ne: true },
-            plantCode,
-            binNo,
-            qty: nextQty
+            type: transaction.type
           }).select("_id type plantCode binNo truckNo documentNo qty dateTime createdBy.fullName")
             .sort({ dateTime: 1, _id: 1 }).session(session).lean();
           const duplicate = candidates.find(candidate =>
@@ -700,7 +750,11 @@ async function patchHandler(request: Request, context: Context) {
           const previousValues: Record<string, unknown> = {};
           const newValues: Record<string, unknown> = {};
           const rowCard = isEntryMove && row._id.equals(transaction._id) ? entryCard : stackCard;
+          if (rowCard.financialYear !== transaction.financialYear) {
+            throw new Error("The selected Stack Card must belong to the same Financial Year.");
+          }
           setTracked(row, "stackCardId", rowCard._id, previousValues, newValues);
+          setTracked(row, "financialYear", rowCard.financialYear, previousValues, newValues);
           setTracked(row, "plantCode", plantCode, previousValues, newValues);
           setTracked(row, "binNo", binNo, previousValues, newValues);
           setTracked(row, "binPrefix", rowCard.binPrefix, previousValues, newValues);
@@ -802,6 +856,7 @@ async function patchHandler(request: Request, context: Context) {
           if (Object.keys(previousValues).length) {
             row.editedBy = editor;
             row.editedAt = editedAt;
+            if (user.role !== "admin") row.supervisorName = user.fullName;
             row.editHistory.push({ editedBy: editor, editedAt, previousValues, newValues });
             await row.save({ session });
             auditEntries.push({
@@ -841,6 +896,8 @@ async function patchHandler(request: Request, context: Context) {
             inward.deletedAt = editedAt;
             inward.editedBy = editor;
             inward.editedAt = editedAt;
+            if (user.role !== "admin") inward.supervisorName = user.fullName;
+            if (user.role !== "admin") inward.supervisorName = user.fullName;
             inward.editHistory.push({
               editedBy: editor, editedAt: editedAt, previousValues,
               newValues: { isDeleted: true, reason: "BIN transfer allocations updated" }
@@ -878,6 +935,7 @@ async function patchHandler(request: Request, context: Context) {
               if (Object.keys(previousValues).length) {
                 keeper.editedBy = editor;
                 keeper.editedAt = editedAt;
+                if (user.role !== "admin") keeper.supervisorName = user.fullName;
                 keeper.editHistory.push({ editedBy: editor, editedAt, previousValues, newValues });
                 await keeper.save({ session });
                 destinationAuditEntries.push({
@@ -889,6 +947,7 @@ async function patchHandler(request: Request, context: Context) {
             } else {
               const [inward] = await Transaction.create([{
                 type: "INWARD",
+                financialYear: transaction.financialYear,
                 stackCardId: destination._id,
                 plantCode: destination.plantCode,
                 binNo: destination.binNo,
@@ -1083,6 +1142,7 @@ async function patchHandler(request: Request, context: Context) {
           await stackCard.save({ session });
         }
         await TransactionAudit.create(auditEntries, { session, ordered: true });
+        await recalculateFinancialYearCascade(entryCard?._id || transaction.stackCardId, session);
         updated = transaction;
       });
     } finally { await session.endSession(); }
@@ -1100,8 +1160,9 @@ async function deleteHandler(request: Request, context: Context) {
     if (!mongoose.Types.ObjectId.isValid(context.params.id)) throw new Error("Transaction not found.");
     await connectDB();
     const target = await Transaction.findById(context.params.id)
-      .select("stackCardId plantCode binNo materialId category type transitType createdBy.userId transferOutwardId conversionOutwardId").lean();
+      .select("financialYear stackCardId plantCode binNo materialId category type transitType createdBy.userId transferOutwardId conversionOutwardId").lean();
     if (!target) throw new Error("Transaction not found.");
+    resolveUserFinancialYear(user, target.financialYear);
     allowedPlantFilter(user, target.plantCode);
     const transferParent = target.transferOutwardId
       ? await Transaction.findById(target.transferOutwardId).select("stackCardId type transitType").lean()
@@ -1280,6 +1341,10 @@ async function deleteHandler(request: Request, context: Context) {
           await row.save({ session });
         }
         await TransactionAudit.create(audits, { session, ordered: true });
+        await recalculateFinancialYearCascade(stackCardId, session);
+        for (const inward of linkedInwards) {
+          await recalculateFinancialYearCascade(inward.stackCardId, session);
+        }
 
         if (parentOutward) {
           const linkedInwards = await Transaction.find({

@@ -13,6 +13,7 @@ import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter, materialPlantsFilter } from "@/lib/materialPlants";
 import { buildStackCardCategoryBalances, buildStackCardLedgerBalances, categoryNamesMatch } from "@/lib/stackCardCategoryStock";
 import { uniquePlantCategoryOptions } from "@/lib/plantCategoryOptions";
+import { resolveUserFinancialYear, financialYearBounds } from "@/lib/financialYear";
 
 async function getHandler(request: Request) {
   try {
@@ -20,6 +21,8 @@ async function getHandler(request: Request) {
     const url = new URL(request.url);
     const view = z.enum(["options", "available", "stack-card", "report", "detail"]).parse(url.searchParams.get("view") || "options");
     const plantCode = url.searchParams.get("plantCode") || "";
+    const financialYear = resolveUserFinancialYear(user, url.searchParams.get("financialYear") || undefined);
+    const bounds = financialYearBounds(financialYear);
     if (view === "options" || view === "available") {
       await requireUser(view === "options" && url.searchParams.get("purpose") === "reports" ? "reports" : "inventory");
       await connectDB();
@@ -29,6 +32,8 @@ async function getHandler(request: Request) {
         if (!stackCardId || !mongoose.Types.ObjectId.isValid(stackCardId)) return NextResponse.json({ available: 0 });
         const stackCard = await StackCard.findById(stackCardId).lean();
         if (!stackCard) throw new Error("Stack Card not found.");
+        if (stackCard.financialYear !== financialYear) throw new Error("Stack Card is outside the selected Financial Year.");
+        if (stackCard.financialYear !== financialYear) throw new Error("Stack Card is outside the selected Financial Year.");
         const asOf = url.searchParams.get("dateTime");
         const material = await Material.findById(stackCard.materialId).select("qtyType packWeight").lean();
         if (!material) throw new Error("Stack Card material not found.");
@@ -75,7 +80,8 @@ async function getHandler(request: Request) {
     const binNo = url.searchParams.get("binNo");
     const materialId = url.searchParams.get("materialId");
     if (view === "detail") {
-      const date = z.coerce.date().parse(url.searchParams.get("date") || new Date());
+      const parsedDate = z.coerce.date().parse(url.searchParams.get("date") || new Date());
+      const date = parsedDate < bounds.start ? bounds.start : parsedDate >= bounds.end ? new Date(bounds.end.getTime() - 1) : parsedDate;
       const offset = z.coerce.number().int().min(-840).max(840).parse(url.searchParams.get("timezoneOffset") || "0");
       const end = endOfLocalDay(date, offset);
       const category = url.searchParams.get("category") || "";
@@ -84,11 +90,11 @@ async function getHandler(request: Request) {
       if (!materialIds.length || !category) throw new Error("Select a material and category.");
       if (materialIds.some(id => !mongoose.Types.ObjectId.isValid(id))) throw new Error("Choose a valid material.");
       const objectIds = materialIds.map(id => new mongoose.Types.ObjectId(id));
-      const categoryCardFilter = { ...plantFilter, plantCode, materialId: { $in: objectIds } };
+      const categoryCardFilter = { ...plantFilter, plantCode, financialYear, materialId: { $in: objectIds } };
       const [cards, transactionGroups, plant] = await Promise.all([
         StackCard.find(categoryCardFilter).lean(),
         Transaction.aggregate([
-          { $match: { ...plantFilter, plantCode, materialId: { $in: objectIds }, isDeleted: { $ne: true }, dateTime: { $lte: end } } },
+          { $match: { ...plantFilter, plantCode, financialYear, materialId: { $in: objectIds }, isDeleted: { $ne: true }, dateTime: { $lte: end } } },
           { $group: {
             _id: {
               stackCardId: { $ifNull: ["$stackCardId", null] },
@@ -141,11 +147,12 @@ async function getHandler(request: Request) {
       return NextResponse.json({ stackCard, plant, material, rows: calculated.rows, balance: calculated.balance });
     }
 
-    const date = z.coerce.date().parse(url.searchParams.get("date") || new Date());
+    const parsedDate = z.coerce.date().parse(url.searchParams.get("date") || new Date());
+    const date = parsedDate < bounds.start ? bounds.start : parsedDate >= bounds.end ? new Date(bounds.end.getTime() - 1) : parsedDate;
     const offset = z.coerce.number().int().min(-840).max(840).parse(url.searchParams.get("timezoneOffset") || "0");
     const end = endOfLocalDay(date, offset);
-    const match: Record<string, unknown> = { ...plantFilter, isDeleted: { $ne: true }, dateTime: { $lte: end } };
-    const cardFilter: Record<string, unknown> = { ...plantFilter, plantCode };
+    const match: Record<string, unknown> = { ...plantFilter, financialYear, isDeleted: { $ne: true }, dateTime: { $lte: end } };
+    const cardFilter: Record<string, unknown> = { ...plantFilter, plantCode, financialYear };
     if (binNo) {
       const parsedBin = parseBinCode(binNo);
       match.binPrefix = parsedBin.prefix;

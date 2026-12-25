@@ -8,11 +8,13 @@ import { materialPlantFilter } from "@/lib/materialPlants";
 import { Material, Plant, StackCard, Transaction } from "@/lib/models";
 import { getLatestCardBalance } from "@/lib/stockCalc";
 import { withApiResponse } from "@/lib/apiResponse";
+import { resolveUserFinancialYear } from "@/lib/financialYear";
 
 const querySchema = z.object({
   plantCode: z.string().trim().min(1),
   binNo: z.string().trim().min(1),
-  materialId: z.string().trim().min(1)
+  materialId: z.string().trim().min(1),
+  financialYear: z.string().optional()
 });
 
 const categoryOrder: Record<string, number> = { Good: 0, Damage: 1, Rejection: 2 };
@@ -25,6 +27,7 @@ async function getHandler(request: Request) {
   try {
     const user = await requireUser("reports");
     const input = querySchema.parse(Object.fromEntries(new URL(request.url).searchParams));
+    const financialYear = resolveUserFinancialYear(user, input.financialYear);
     if (!mongoose.Types.ObjectId.isValid(input.materialId)) throw new Error("Material not found.");
     const plantCode = input.plantCode.toUpperCase();
     const bin = parseBinCode(input.binNo);
@@ -37,6 +40,7 @@ async function getHandler(request: Request) {
       StackCard.find({
         ...plantFilter,
         plantCode,
+        financialYear,
         binPrefix: bin.prefix,
         binSequence: bin.sequence,
         materialId: input.materialId
@@ -55,6 +59,7 @@ async function getHandler(request: Request) {
     const cardIds = sortedCards.map(card => card._id);
     const legacyCardsByIdentity = new Map(sortedCards.map(card => [cardIdentityKey(card), String(card._id)]));
     const transactions = await Transaction.find({
+      financialYear,
       $or: [
         { stackCardId: { $in: cardIds } },
         ...sortedCards.map(card => ({

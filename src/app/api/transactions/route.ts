@@ -21,6 +21,9 @@ import {
   duplicateTransactionMessage, matchesDuplicateTransaction, shouldCheckTransactionDuplicate,
   transactionDuplicateLockKey, type DuplicateTransactionValues
 } from "@/lib/transactionDuplicate";
+import { resolveUserFinancialYear } from "@/lib/financialYear";
+import { recalculateFinancialYearCascade } from "@/lib/financialYearCascade";
+import { uniqueRecentTruckNumbers } from "@/lib/vehicleRegistration";
 
 function movementLogField(raw: unknown, field: string) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "";
@@ -58,12 +61,35 @@ async function getHandler(request: Request) {
     await connectDB();
     const url = new URL(request.url);
     const plantCode = url.searchParams.get("plantCode") || "";
+    const financialYear = resolveUserFinancialYear(user, url.searchParams.get("financialYear") || undefined);
     const materialId = url.searchParams.get("materialId");
     const category = url.searchParams.get("category") || "";
+    const view = url.searchParams.get("view") || "";
     const sort = z.enum(["latest", "oldest"]).parse(url.searchParams.get("sort") || "latest");
     const filter: Record<string, unknown> = {
-      ...allowedPlantFilter(user, plantCode || undefined)
+      ...allowedPlantFilter(user, plantCode || undefined),
+      financialYear
     };
+    if (view === "truck-suggestions") {
+      const cutoff = new Date();
+      cutoff.setDate(cutoff.getDate() - 15);
+      const records = await Transaction.find({
+        ...filter,
+        $or: [
+          { truckNo: { $nin: ["", null] } },
+          { transferVehicleNo: { $nin: ["", null] } }
+        ],
+        isDeleted: { $ne: true },
+        dateTime: { $gte: cutoff }
+      }).select("truckNo transferVehicleNo dateTime").sort({ dateTime: -1, _id: -1 }).limit(1000).lean();
+      const suggestionRecords = records.flatMap(record => [
+        { truckNo: record.truckNo, dateTime: record.dateTime },
+        { truckNo: record.transferVehicleNo || "", dateTime: record.dateTime }
+      ]);
+      return NextResponse.json({
+        items: uniqueRecentTruckNumbers(suggestionRecords)
+      });
+    }
     if (materialId) filter.materialId = new mongoose.Types.ObjectId(materialId);
     if (category) filter.category = category;
     const page = z.coerce.number().int().min(1).parse(url.searchParams.get("page") || "1");
@@ -109,12 +135,17 @@ async function postHandler(request: Request) {
       throw new Error("Category is assigned by the selected Stack Card and must not be sent.");
     }
     const input = movementSchema.parse(raw);
+    const financialYear = resolveUserFinancialYear(user, input.financialYear);
     const plantCode = input.plantCode.toUpperCase();
     if (!mongoose.Types.ObjectId.isValid(input.stackCardId)) throw new Error("Select a valid Stack Card.");
     const binTransfer = isBinToBinTransfer(input.transitType);
     const checkDuplicate = shouldCheckTransactionDuplicate({
       type: input.type, transitType: input.transitType,
-      truckNo: input.truckNo, documentNo: input.documentNo
+      truckNo: input.truckNo, documentNo: input.documentNo,
+      stackCardId: input.stackCardId,
+      plantCode,
+      binNo: input.binNo,
+      qty: input.qty
     });
     if (input.type === "INWARD" && binTransfer) {
       throw new Error("Select a completed Outward transfer in Pending BIN Transfers to record this Inward.");
@@ -131,6 +162,7 @@ async function postHandler(request: Request) {
     const conversionDestination = conversionType
       ? await StackCard.findOne({
         plantCode,
+        financialYear,
         binNo: input.conversionBinNo,
         materialId: new mongoose.Types.ObjectId(input.conversionMaterialId!)
       }).sort({ category: 1, _id: 1 }).select("_id").lean()
@@ -142,7 +174,7 @@ async function postHandler(request: Request) {
       input.stackCardId,
       ...(conversionDestination ? [String(conversionDestination._id)] : []),
       ...input.destinationAllocations.map(allocation => allocation.destinationStackCardId),
-      ...(checkDuplicate ? [transactionDuplicateLockKey(input.type, plantCode, input.binNo)] : [])
+      ...(checkDuplicate ? [transactionDuplicateLockKey(input.type, plantCode, input.binNo, input.truckNo, input.documentNo, input.qty)] : [])
     ])).sort();
     await Promise.all(lockIds.map(initializeStockLock));
     const session = await mongoose.startSession();
@@ -156,6 +188,9 @@ async function postHandler(request: Request) {
           plantCode, binNo: input.binNo, materialId: input.materialId
         })) {
           throw new Error("Select a Stack Card matching the selected plant, BIN and material.");
+        }
+        if (stackCard.financialYear !== financialYear) {
+          throw new Error("Select a Stack Card for the selected Financial Year.");
         }
         const existing = await Transaction.findById(newTransactionId).session(session).lean();
         if (existing) {
@@ -183,17 +218,15 @@ async function postHandler(request: Request) {
             type: input.type,
             plantCode,
             binNo: stackCard.binNo,
+            stackCardId: String(stackCard._id),
             truckNo: input.truckNo,
             documentNo: input.documentNo,
             qty: input.qty
           };
           const candidates = await Transaction.find({
             type: input.type,
-            plantCode,
-            binNo: stackCard.binNo,
-            qty: input.qty,
             isDeleted: { $ne: true }
-          }).select("_id type plantCode binNo truckNo documentNo qty dateTime createdBy.fullName")
+          }).select("_id type plantCode binNo stackCardId truckNo documentNo qty dateTime createdBy.fullName")
             .sort({ dateTime: 1, _id: 1 }).session(session).lean();
           const duplicate = candidates.find(candidate =>
             matchesDuplicateTransaction(candidate, duplicateValues)
@@ -255,6 +288,7 @@ async function postHandler(request: Request) {
           }
           const candidates = await StackCard.find({
             plantCode,
+            financialYear,
             materialId: material._id,
             _id: { $ne: stackCard._id }
           }).session(session);
@@ -285,7 +319,7 @@ async function postHandler(request: Request) {
         });
         if (!transitType) throw transitTypeConfigurationError(plantCode, material.materialCode, input.type, input.transitType);
         const base = {
-          stackCardId: stackCard._id, plantCode, binPrefix: stackCard.binPrefix,
+          stackCardId: stackCard._id, financialYear, plantCode, binPrefix: stackCard.binPrefix,
           binSequence: stackCard.binSequence, materialId: material._id, category: stackCard.category
         };
         if (input.type === "OUTWARD") {
@@ -333,7 +367,7 @@ async function postHandler(request: Request) {
           ? transferDocumentLabel(destinationSummary, destinationAllocations.length ? 0 : transferAccounting.moveQty)
           : transactionInput.documentNo;
         const [transaction] = await Transaction.create([{
-          ...transactionInput, plantCode, stackCardId: stackCard._id, binNo: stackCard.binNo,
+          ...transactionInput, financialYear, plantCode, stackCardId: stackCard._id, binNo: stackCard.binNo,
           binPrefix: stackCard.binPrefix, binSequence: stackCard.binSequence,
           _id: newTransactionId, materialId: material._id, category: stackCard.category,
           ...(transferAccounting ? {
@@ -351,10 +385,12 @@ async function postHandler(request: Request) {
           } : {}),
           ...(conversionType ? { conversionQty: convertedQuantity } : {}),
           createdBy: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName }
+          , supervisorName: user.fullName
         }], { session });
         if (conversionType && conversionMaterial && conversionStackCard && convertedQuantity !== undefined) {
           const [conversionInward] = await Transaction.create([{
             type: "INWARD",
+            financialYear,
             stackCardId: conversionStackCard._id,
             plantCode,
             binNo: conversionStackCard.binNo,
@@ -371,6 +407,7 @@ async function postHandler(request: Request) {
             dateTime: input.dateTime,
             conversionOutwardId: newTransactionId,
             createdBy: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName }
+            , supervisorName: user.fullName
           }], { session });
           await TransactionAudit.create([
             {
@@ -407,6 +444,7 @@ async function postHandler(request: Request) {
             if (!destination) throw new Error("Choose a valid destination Stack Card.");
             const [inward] = await Transaction.create([{
               type: "INWARD",
+              financialYear,
               stackCardId: destination._id,
               plantCode,
               binNo: destination.binNo,
@@ -425,6 +463,7 @@ async function postHandler(request: Request) {
               transferOutwardId: newTransactionId,
               transferDestinationStackCardId: destination._id,
               createdBy: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName }
+              , supervisorName: user.fullName
             }], { session });
             createdInwards.push(inward);
           }
@@ -454,6 +493,13 @@ async function postHandler(request: Request) {
               }
             }))
           ], { session, ordered: true });
+        }
+        await recalculateFinancialYearCascade(stackCard._id, session);
+        if (conversionStackCard) {
+          await recalculateFinancialYearCascade(conversionStackCard._id, session);
+        }
+        for (const destination of destinationCards) {
+          await recalculateFinancialYearCascade(destination._id, session);
         }
         created = transaction;
       });

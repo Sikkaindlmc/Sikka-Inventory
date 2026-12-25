@@ -13,6 +13,7 @@ import { Transaction, StockLock } from "../src/models/Transaction";
 import { StackCard } from "../src/models/StackCard";
 import { TransactionAudit } from "../src/models/TransactionAudit";
 import { TransitTypeEntry } from "../src/models/TransitType";
+import { FinancialYear } from "../src/models/FinancialYear";
 import { normalizeCategoryValue, normalizeQtyType } from "../src/lib/textNormalization";
 
 function hasIndex<T>(model: Model<T>, expectedKeys: Record<string, number>, unique: boolean) {
@@ -35,6 +36,7 @@ test("models target the intended collections and declare their indexes", () => {
   assert.equal(TransitTypeEntry.collection.collectionName, "transit_types");
   assert.equal(StackCard.collection.collectionName, "stackcards");
   assert.equal(StockLock.collection.collectionName, "stock_locks");
+  assert.equal(FinancialYear.collection.collectionName, "financial_years");
 
   assert.ok(hasIndex(User, { username: 1 }, true));
   assert.ok(hasIndex(Plant, { plantCode: 1 }, true));
@@ -47,8 +49,8 @@ test("models target the intended collections and declare their indexes", () => {
   assert.ok(hasIndex(Transaction, { plantCode: 1, binPrefix: 1, binSequence: 1, stackCardId: 1, dateTime: 1, _id: 1 }, false));
   assert.ok(hasIndex(TransactionAudit, { transactionId: 1, occurredAt: 1 }, false));
   assert.ok(hasIndex(TransitTypeEntry, { plantCode: 1, materialId: 1, inventoryType: 1, normalizedTransitType: 1 }, true));
-  assert.ok(hasIndex(StackCard, { binNoNormalized: 1, materialCodeNormalized: 1, categoryNormalized: 1 }, true));
-  assert.ok(hasIndex(StackCard, { plantCode: 1, binNo: 1, materialId: 1, category: 1 }, true));
+  assert.ok(hasIndex(StackCard, { financialYear: 1, binNoNormalized: 1, materialCodeNormalized: 1, categoryNormalized: 1 }, true));
+  assert.ok(hasIndex(StackCard, { financialYear: 1, plantCode: 1, binNo: 1, materialId: 1, category: 1 }, true));
   assert.ok(hasIndex(StackCard, { categoryId: 1 }, false));
   assert.ok(StackCard.schema.path("categoryId"));
   assert.equal(hasIndex(StockLock, { _id: 1 }, true), false);

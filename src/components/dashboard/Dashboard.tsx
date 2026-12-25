@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { DashboardPlantTotal, DashboardRow, Plant } from "@/types";
 import { fetcher, fmt, today } from "@/lib/client";
@@ -10,22 +10,36 @@ import DashboardFilters from "@/components/dashboard/DashboardFilters";
 import StockTable from "@/components/dashboard/StockTable";
 import BalanceStockDetailsModal from "@/components/dashboard/BalanceStockDetailsModal";
 import { useI18n } from "@/i18n";
+import { FinancialYearSelector, useFinancialYear } from "@/components/common/FinancialYearProvider";
 type DashboardData = { rows: DashboardRow[]; plants: Plant[]; plantTotals: DashboardPlantTotal[]; page: number; pages: number; totalRows: number };
 export default function Dashboard() {
   const { user } = useAuth();
   const { t } = useI18n();
+  const { selected: financialYear } = useFinancialYear();
+  useEffect(() => {
+    const now = new Date();
+    const year = Number(financialYear.slice(0, 4));
+    const start = new Date(year, 3, 1);
+    const end = new Date(year + 1, 3, 1);
+    if (now < start || now >= end) {
+      const local = new Date(start.getTime() - start.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+      setDate(local);
+    } else {
+      setDate(today());
+    }
+  }, [financialYear]);
   const [plantCode, setPlantCode] = useState("");
   const [date, setDate] = useState(today());
   const [page, setPage] = useState(1);
   const [detailPlantCode, setDetailPlantCode] = useState("");
-  const key = `/api/dashboard?date=${date}&timezoneOffset=${new Date().getTimezoneOffset()}&page=${page}&limit=30${plantCode ? `&plantCode=${encodeURIComponent(plantCode)}` : ""}`;
+  const key = `/api/dashboard?financialYear=${encodeURIComponent(financialYear)}&date=${date}&timezoneOffset=${new Date().getTimezoneOffset()}&page=${page}&limit=30${plantCode ? `&plantCode=${encodeURIComponent(plantCode)}` : ""}`;
   const { data, error, isLoading } = useSWR<DashboardData>(key, fetcher);
   if (!user) return <div className="h-64 animate-pulse rounded-2xl bg-white"/>;
   const rows = data?.rows || [];
   const dateLabel = date.split("-").reverse().join("/");
   const widgetClass = "group flex h-full min-h-[270px] w-full flex-col rounded-2xl border border-line bg-white p-4 text-left shadow-card transition hover:-translate-y-0.5 hover:border-forest/30 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest sm:p-5";
   return <>
-    <PageTitle eyebrow="Warehouse overview" title="Dashboard" description="Stock position as of the selected date."/>
+    <PageTitle eyebrow="Warehouse overview" title="Dashboard" description="Stock position as of the selected date." action={<FinancialYearSelector/>}/>
     <DashboardFilters plants={data?.plants || []} plantCode={plantCode} date={date} allPlants onPlantChange={value => { setPlantCode(value); setPage(1); }} onDateChange={value => { setDate(value); setPage(1); }}/>
     {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">Could not load dashboard stock: {error.message}</p>}
     <div className="mb-5 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">

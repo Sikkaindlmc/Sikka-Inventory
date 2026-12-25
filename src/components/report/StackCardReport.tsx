@@ -15,11 +15,13 @@ import EmptyState from "@/components/common/EmptyState";
 import StackCardPreviewModal from "@/components/report/StackCardPreviewModal";
 import StackCardPreviewErrorBoundary from "@/components/report/StackCardPreviewErrorBoundary";
 import { useI18n } from "@/i18n";
+import { useFinancialYear } from "@/components/common/FinancialYearProvider";
 
 const StackCardDownloadButton = dynamic(() => import("@/components/report/StackCardDownloadButton"), { ssr: false });
 
 export default function StackCardReport() {
   const { t } = useI18n();
+  const { selected: financialYear } = useFinancialYear();
   const [plantCode, setPlantCode] = useState("");
   const [binNo, setBinNo] = useState("");
   const [materialId, setMaterialId] = useState("");
@@ -29,7 +31,7 @@ export default function StackCardReport() {
   const ranges = (options?.bins || []).filter(range => range.plantCode === plantCode && range.active !== false);
   const bins = enumerateBinRanges(ranges);
   const cardsKey = plantCode && binNo
-    ? `/api/stack-cards?purpose=reports&plantCode=${encodeURIComponent(plantCode)}&binNo=${encodeURIComponent(binNo)}`
+    ? `/api/stack-cards?purpose=reports&financialYear=${encodeURIComponent(financialYear)}&plantCode=${encodeURIComponent(plantCode)}&binNo=${encodeURIComponent(binNo)}`
     : null;
   const { data: cardData, error, isLoading } = useSWR<{ items: StackCard[] }>(cardsKey, fetcher);
   const cards = cardData?.items || [];
@@ -73,10 +75,10 @@ export default function StackCardReport() {
         <button type="submit" disabled={!filtersComplete} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-forest px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-forest/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300">
           <Search size={16}/>{t("Preview Stack Card")}
         </button>
-        <StackCardDownloadButton plantCode={plantCode} binNo={binNo} materialId={materialId} disabled={!filtersComplete}/>
+        <StackCardDownloadButton plantCode={plantCode} binNo={binNo} materialId={materialId} financialYear={financialYear} disabled={!filtersComplete}/>
       </div>
     </form></Panel>
     {!filtersComplete && <Panel><EmptyState title="Choose Stack Card filters" note="Choose a plant, BIN and material to find the Stack Card."/></Panel>}
-    {previewOpen && plantCode && binNo && materialId && <StackCardPreviewErrorBoundary onClose={() => setPreviewOpen(false)}><StackCardPreviewModal plantCode={plantCode} binNo={binNo} materialId={materialId} purpose="reports" onClose={() => setPreviewOpen(false)}/></StackCardPreviewErrorBoundary>}
+    {previewOpen && plantCode && binNo && materialId && <StackCardPreviewErrorBoundary onClose={() => setPreviewOpen(false)}><StackCardPreviewModal plantCode={plantCode} binNo={binNo} materialId={materialId} financialYear={financialYear} purpose="reports" onClose={() => setPreviewOpen(false)}/></StackCardPreviewErrorBoundary>}
   </>;
 }

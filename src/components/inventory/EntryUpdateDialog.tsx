@@ -23,11 +23,13 @@ function getMaterial(transaction: Tx): Material | null {
 export default function EntryUpdateDialog({
   user,
   options,
+  financialYear,
   onClose,
   onChanged
 }: {
   user: User;
   options?: StockOptions;
+  financialYear: string;
   onClose: () => void;
   onChanged: () => void;
 }) {
@@ -42,17 +44,17 @@ export default function EntryUpdateDialog({
   const { t } = useI18n();
 
   const binsKey = plantCode
-    ? `/api/stack-cards?view=bins&plantCode=${encodeURIComponent(plantCode)}`
+    ? `/api/stack-cards?view=bins&financialYear=${encodeURIComponent(financialYear)}&plantCode=${encodeURIComponent(plantCode)}`
     : null;
   const { data: binData, error: binError, isLoading: binsLoading } = useSWR<BinResult>(binsKey, fetcher);
   const bins = binData?.bins || [];
   const cardsKey = plantCode && binNo
-    ? `/api/stack-cards?plantCode=${encodeURIComponent(plantCode)}&binNo=${encodeURIComponent(binNo)}`
+    ? `/api/stack-cards?financialYear=${encodeURIComponent(financialYear)}&plantCode=${encodeURIComponent(plantCode)}&binNo=${encodeURIComponent(binNo)}`
     : null;
   const { data: cardData, error: cardError, isLoading: cardsLoading } = useSWR<CardResult>(cardsKey, fetcher);
   const cards = cardData?.items || [];
   const entriesKey = plantCode && inventoryType && binNo && stackCardId
-    ? `/api/transactions/entry-update?plantCode=${encodeURIComponent(plantCode)}&inventoryType=${inventoryType}&binNo=${encodeURIComponent(binNo)}&stackCardId=${encodeURIComponent(stackCardId)}&search=${encodeURIComponent(search)}&page=${page}&limit=20`
+    ? `/api/transactions/entry-update?financialYear=${encodeURIComponent(financialYear)}&plantCode=${encodeURIComponent(plantCode)}&inventoryType=${inventoryType}&binNo=${encodeURIComponent(binNo)}&stackCardId=${encodeURIComponent(stackCardId)}&search=${encodeURIComponent(search)}&page=${page}&limit=20`
     : null;
   const { data: entryData, error: entryError, isLoading: entriesLoading, mutate } = useSWR<EntryResult>(entriesKey, fetcher);
   const filtersComplete = Boolean(plantCode && inventoryType && binNo && stackCardId);
@@ -167,7 +169,7 @@ export default function EntryUpdateDialog({
                         <td className="whitespace-nowrap px-3 py-3">{entry.isDeleted
                           ? <span className="rounded-full bg-slate-200 px-2 py-1 text-[9px] font-semibold text-slate-600 no-underline">{t("Deleted")}</span>
                           : <span className="text-[10px] text-emerald-700">{t("Active")}</span>}</td>
-                        {user.role === "admin" && <td className={`px-3 py-3 ${strike}`}>{entry.createdBy.fullName}</td>}
+                        {user.role === "admin" && <td className={`px-3 py-3 ${strike}`}>{entry.supervisorName || entry.editedBy?.fullName || entry.createdBy.fullName}</td>}
                         <td className="px-3 py-2">
                           {!entry.isDeleted ? <div className="flex items-center justify-end gap-1">
                             <button type="button" onClick={() => setEditing(entry)} aria-label={t("Edit {type} entry", { type: t(entry.type) })} className="grid h-9 w-9 place-items-center rounded-lg border border-line hover:bg-canvas"><Pencil size={14}/></button>

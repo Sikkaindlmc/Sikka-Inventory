@@ -290,7 +290,8 @@ async function postHandler(request: Request) {
           dateTime: input.dateTime,
           transferOutwardId: outward._id,
           transferDestinationStackCardId: destination._id,
-          createdBy: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName }
+          createdBy: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName },
+          supervisorName: user.fullName
         }], { session });
 
         const allInwards = [...existingInwards, inward];
@@ -313,6 +314,7 @@ async function postHandler(request: Request) {
         const occurredAt = new Date();
         outward.editedBy = actor;
         outward.editedAt = occurredAt;
+        if (user.role !== "admin") outward.supervisorName = user.fullName;
         outward.editHistory.push({
           editedBy: actor,
           editedAt: occurredAt,

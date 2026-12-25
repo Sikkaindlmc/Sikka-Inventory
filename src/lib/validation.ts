@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { INVALID_INWARD_QUANTITY, INVALID_OUTWARD_QUANTITY, isBinToBinTransfer, isConversionTransitType, isInternalTransfer, normalizeTransitType } from "@/lib/transitType";
 import { normalizeDuplicateValue } from "@/lib/duplicateValidation";
+import { isValidIndianTruckNumber, INDIAN_TRUCK_NUMBER_MESSAGE } from "@/lib/vehicleRegistration";
 
 export const loginSchema = z.object({
   username: z.string().trim().min(1, "Enter your username."),
@@ -8,6 +9,7 @@ export const loginSchema = z.object({
 });
 
 const movementInputSchema = z.object({
+  financialYear: z.string().optional(),
   type: z.enum(["INWARD", "OUTWARD"]),
   plantCode: z.string().trim().min(1).transform(value => value.toUpperCase()),
   binNo: z.string().trim().toUpperCase().regex(/^[A-Z]*[0-9]+$/),
@@ -46,6 +48,16 @@ const movementInputSchema = z.object({
       code: z.ZodIssueCode.custom,
       message: "Shortage and destination allocations are only allowed for a BIN to BIN Outward.",
       path: ["transitType"]
+    });
+  }
+  if (!isInternalTransfer(input.transitType) &&
+      !isConversionTransitType(input.transitType) &&
+      input.truckNo &&
+      !isValidIndianTruckNumber(input.truckNo)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: INDIAN_TRUCK_NUMBER_MESSAGE,
+      path: ["truckNo"]
     });
   }
   const conversionType = isConversionTransitType(input.transitType);

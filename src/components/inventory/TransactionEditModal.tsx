@@ -14,6 +14,8 @@ import { useStockOptions } from "@/hooks/useStock";
 import Modal from "@/components/common/Modal";
 import Field, { inputClass, selectClass } from "@/components/common/Field";
 import { useI18n } from "@/i18n";
+import TruckNumberField from "@/components/inventory/TruckNumberField";
+import { isValidIndianTruckNumber, INDIAN_TRUCK_NUMBER_MESSAGE } from "@/lib/vehicleRegistration";
 
 function localDateTime(value: string) {
   const date = new Date(value);
@@ -436,6 +438,12 @@ function StandardTransactionEditModal({ transaction, onClose, onSaved }: { trans
       toast.error(t("Choose an active material."));
       return;
     }
+    if (!binTransfer && !binTransferInward && values.truckNo &&
+        !isInternalTransfer(values.transitType) &&
+        !isValidIndianTruckNumber(values.truckNo)) {
+      toast.error(t(INDIAN_TRUCK_NUMBER_MESSAGE));
+      return;
+    }
     setBusy(true);
     try {
       const payload: Record<string, unknown> = {};
@@ -568,8 +576,11 @@ function StandardTransactionEditModal({ transaction, onClose, onSaved }: { trans
           {pendingTransferError && <p role="alert" className="mt-1 text-xs text-red-600">{pendingTransferError.message}</p>}
         </Field>
       </> : <>
-        <Field label="Truck No."><input disabled={internalTransfer} value={values.truckNo}
-          onChange={event => setValues(current => ({ ...current, truckNo: event.target.value }))} className={inputClass}/></Field>
+        <TruckNumberField
+          disabled={internalTransfer}
+          value={values.truckNo}
+          onChange={truckNo => setValues(current => ({ ...current, truckNo }))}
+        />
         <Field label="Document No.">
           <input data-uppercase="off" disabled={internalTransfer}
             value={values.documentNo} onChange={event => setValues(current => ({ ...current, documentNo: event.target.value }))}

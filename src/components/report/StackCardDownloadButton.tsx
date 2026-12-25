@@ -5,15 +5,15 @@ import { toast } from "sonner";
 import { downloadFileFromUrl } from "@/lib/webDownloads";
 import { stackCardFileName } from "@/lib/stackCardFileName";
 
-type Props = { plantCode: string; binNo: string; materialId: string; disabled?: boolean };
+type Props = { plantCode: string; binNo: string; materialId: string; financialYear?: string; disabled?: boolean };
 
-export default function StackCardDownloadButton({ plantCode, binNo, materialId, disabled = false }: Props) {
+export default function StackCardDownloadButton({ plantCode, binNo, materialId, financialYear, disabled = false }: Props) {
   const [downloading, setDownloading] = useState(false);
 
   async function download() {
     setDownloading(true);
     try {
-      const query = new URLSearchParams({ plantCode, binNo, materialId });
+      const query = new URLSearchParams({ plantCode, binNo, materialId, financialYear: financialYear || "2026-27" });
       const fileName = stackCardFileName(plantCode, binNo);
       await downloadFileFromUrl(`/api/reports/stack-card/pdf?${query.toString()}`, fileName, "application/pdf");
     } catch (error) {

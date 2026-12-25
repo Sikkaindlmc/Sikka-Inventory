@@ -1,5 +1,7 @@
 import mongoose, { Model, Schema } from "mongoose";
 export type TransactionRecord = {
+  financialYear: string;
+  supervisorName: string;
   type: "OPENING" | "INWARD" | "OUTWARD"; stackCardId: mongoose.Types.ObjectId; plantCode: string; binNo: string;
   binPrefix: string; binSequence: number; materialId: mongoose.Types.ObjectId;
   category: string; qty: number; balanceQtyDelta?: number; weightKg?: number;
@@ -28,6 +30,8 @@ const auditSchema = new Schema({
   newValues: { type: Schema.Types.Mixed }
 }, { _id: false });
 const schema = new Schema<TransactionRecord>({
+  financialYear: { type: String, required: true, uppercase: true, trim: true, default: "2026-27", index: true },
+  supervisorName: { type: String, trim: true, default: "" },
   type: { type: String, enum: ["OPENING", "INWARD", "OUTWARD"], required: true },
   stackCardId: { type: Schema.Types.ObjectId, ref: "StackCard", required: true, index: true },
   plantCode: { type: String, required: true, uppercase: true },

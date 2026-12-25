@@ -13,6 +13,8 @@ import { materialPlantFilter } from "@/lib/materialPlants";
 import { associatedTransactionFilter } from "@/lib/transactionDeletion";
 import { hasPlantAccess } from "@/lib/permissions";
 import { openingQuantitySchema } from "@/lib/openingQuantity";
+import { resolveUserFinancialYear } from "@/lib/financialYear";
+import { recalculateFinancialYearCascade } from "@/lib/financialYearCascade";
 
 type Context = { params: { id: string } };
 const editSchema = z.object({
@@ -38,6 +40,7 @@ async function getHandler(request: Request, context: Context) {
     if (!mongoose.Types.ObjectId.isValid(context.params.id)) throw new Error("Stack card not found.");
     const stackCard = await StackCard.findById(context.params.id).lean();
     if (!stackCard) throw new Error("Stack card not found.");
+    resolveUserFinancialYear(user, stackCard.financialYear);
     const plantFilter = allowedPlantFilter(user, stackCard.plantCode);
     const [plant, material, transactions] = await Promise.all([
       Plant.findOne({ ...plantFilter, plantCode: stackCard.plantCode }).lean(),
@@ -84,6 +87,8 @@ async function patchHandler(request: Request, context: Context) {
         await acquireStockLock(context.params.id, session);
         const card = await StackCard.findById(context.params.id).session(session);
         if (!card) throw new Error("Stack card not found.");
+        resolveUserFinancialYear(user, card.financialYear);
+        resolveUserFinancialYear(user, card.financialYear);
         const nextPlantCode = normalizePlantCode(input.plantCode);
         if (!hasPlantAccess(user, nextPlantCode)) throw new Error("FORBIDDEN");
         const plant = await Plant.findOne({ plantCode: nextPlantCode, active: true }).select("_id").session(session).lean();
@@ -115,7 +120,9 @@ async function patchHandler(request: Request, context: Context) {
           nextSequence = parsed.sequence;
         }
         const duplicate = await StackCard.exists({
-          ...stackCardDuplicateFields(nextBinNo, material.materialCode, nextCategory), _id: { $ne: card._id }
+          ...stackCardDuplicateFields(nextBinNo, material.materialCode, nextCategory),
+          financialYear: card.financialYear,
+          _id: { $ne: card._id }
         }).session(session);
         if (duplicate) throw new Error(STACK_CARD_DUPLICATE_MESSAGE);
 
@@ -228,6 +235,7 @@ async function patchHandler(request: Request, context: Context) {
           { session, runValidators: true }
         );
         if (result.matchedCount !== 1) throw new Error("Stack card not found.");
+        await recalculateFinancialYearCascade(card._id, session);
         updated = await StackCard.findById(card._id).session(session).lean();
       });
     } finally { await session.endSession(); }

@@ -10,12 +10,16 @@ import { normalizeDuplicateValue } from "@/lib/duplicateValidation";
 import { buildPlantCategoryBalances } from "@/lib/dashboardCategories";
 import { buildStackCardLedgerBalances, standardCategoryBucket } from "@/lib/stackCardCategoryStock";
 import { aggregateDashboardProductRows } from "@/lib/dashboardStockRows";
+import { resolveUserFinancialYear, financialYearBounds } from "@/lib/financialYear";
 
 async function getHandler(request: Request) {
   try {
     const user = await requireUser("dashboard");
     const url = new URL(request.url);
-    const date = z.coerce.date().parse(url.searchParams.get("date") || new Date());
+    const financialYear = resolveUserFinancialYear(user, url.searchParams.get("financialYear") || undefined);
+    const bounds = financialYearBounds(financialYear);
+    const parsedDate = z.coerce.date().parse(url.searchParams.get("date") || new Date());
+    const date = parsedDate < bounds.start ? bounds.start : parsedDate >= bounds.end ? new Date(bounds.end.getTime() - 1) : parsedDate;
     const plantCode = (url.searchParams.get("plantCode") || "").trim().toUpperCase();
     const page = Math.max(1, z.coerce.number().int().parse(url.searchParams.get("page") || "1"));
     const limit = Math.min(100, Math.max(1, z.coerce.number().int().parse(url.searchParams.get("limit") || "30")));
@@ -38,8 +42,8 @@ async function getHandler(request: Request) {
     const end = endOfLocalDay(date, offset);
     const plantIds = selectedPlants.map(plant => plant._id);
     const [cards, transactions, categoryRecords] = targetPlantCodes.length ? await Promise.all([
-      StackCard.find({ plantCode: { $in: targetPlantCodes } }).lean(),
-      Transaction.find({ ...plantFilter, isDeleted: { $ne: true }, dateTime: { $lte: end } }).lean(),
+      StackCard.find({ plantCode: { $in: targetPlantCodes }, financialYear }).lean(),
+      Transaction.find({ ...plantFilter, financialYear, isDeleted: { $ne: true }, dateTime: { $lte: end } }).lean(),
       CategoryMaster.find({ plantId: { $in: plantIds } })
         .select("_id plantId categoryName historicalNames status")
         .lean()

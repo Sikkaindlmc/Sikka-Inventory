@@ -14,12 +14,12 @@ function getMaterial(card: StackCard) {
 
 type StackCardListResult = { items: StackCard[] };
 
-export default function StackCardList({ user, plants, plantCode, refreshKey, onPreview, onDetails, onEdit, onDelete }: {
+export default function StackCardList({ user, plants, plantCode, financialYear, refreshKey, onPreview, onDetails, onEdit, onDelete }: {
   user: User; plants: Plant[]; plantCode: string; refreshKey: number; onPreview: (id: string) => void; onDetails: (id: string) => void;
-  onEdit: (card: StackCard) => void; onDelete: (card: StackCard) => void;
+  onEdit: (card: StackCard) => void; onDelete: (card: StackCard) => void; financialYear: string;
 }) {
   const { t } = useI18n();
-  const key = plantCode ? `/api/stack-cards?plantCode=${encodeURIComponent(plantCode)}` : "/api/stack-cards";
+  const key = `/api/stack-cards?financialYear=${encodeURIComponent(financialYear)}${plantCode ? `&plantCode=${encodeURIComponent(plantCode)}` : ""}`;
   const { data, error, isLoading, mutate } = useSWR<StackCardListResult>(key, fetcher);
   useEffect(() => { if (refreshKey) void mutate(); }, [refreshKey, mutate]);
   return <Panel className="mb-3">
@@ -52,7 +52,7 @@ export default function StackCardList({ user, plants, plantCode, refreshKey, onP
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <img src="/logo.jpg" alt="" className="h-7 w-7 rounded-full border border-white/30 bg-white object-contain p-0.5"/>
-                    <div className="min-w-0"><p className="text-[9px] font-bold uppercase tracking-[0.2em] text-white/75">SIKKA</p><p className="truncate text-[10px] font-bold tracking-[0.16em]">{t("STACK CARD")}</p></div>
+                    <div className="min-w-0"><p className="text-[9px] font-bold uppercase tracking-[0.2em] text-white/75">SIKKA</p><p className="truncate text-[10px] font-bold tracking-[0.16em]">{t("STACK CARD")}</p><p className="text-[9px] font-semibold text-white/80">FY: {card.financialYear || "2026-27"}</p></div>
                   </div>
                   <div className="pointer-events-auto flex shrink-0 gap-1">
                     {user.role === "admin" && <>

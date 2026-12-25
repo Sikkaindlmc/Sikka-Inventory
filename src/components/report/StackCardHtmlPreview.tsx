@@ -182,7 +182,7 @@ export default function StackCardHtmlPreview({ data, downloadUrl, onClose }: Pro
         key={`${card.stackCard._id}-${pageIndex}`}
       >
           <div className="stack-card-meta-grid stack-card-meta-first">
-            <MetaCell value={<div className="flex items-center justify-center gap-1"><img src={card.plant.companyLogo || "/logo.jpg"} alt="" className="h-4 w-4 object-contain"/><span className="font-bold underline">Stack Card</span></div>} className="stack-card-meta-company"/>
+            <MetaCell value={<div className="flex flex-col items-center justify-center"><div className="flex items-center justify-center gap-1"><img src={card.plant.companyLogo || "/logo.jpg"} alt="" className="h-4 w-4 object-contain"/><span className="font-bold underline">Stack Card</span></div><span className="text-[9px] font-bold">FY: {card.stackCard.financialYear || "2026-27"}</span></div>} className="stack-card-meta-company"/>
             <MetaCell label="Company Name" value=""/>
             <MetaCell value={`${card.plant.companyName.toUpperCase()} C/O SIKKA INDUSTRIES & LOGISTOCS`} className="stack-card-meta-company"/>
             <MetaCell label="Plant" value=""/>

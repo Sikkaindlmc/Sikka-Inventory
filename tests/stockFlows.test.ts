@@ -42,6 +42,36 @@ import {
 } from "../src/lib/transitType";
 import { isProfilePhotoMimeType, isProfilePhotoSizeAllowed, MAX_PROFILE_PHOTO_BYTES } from "../src/lib/profileImage";
 import { openingQuantitySchema } from "../src/lib/openingQuantity";
+import { isValidIndianTruckNumber, normalizeTruckNumber, uniqueRecentTruckNumbers, truckKeyboardMode, truckKeyboardSection } from "../src/lib/vehicleRegistration";
+
+test("Indian truck numbers normalize and validate state, RTO, series and final number", () => {
+  for (const value of ["RJ14AB1234", "HR26CD1234", "UP16AB1234", "GJ01A1234", "DL01AB1234", "HP122190", "HP142790"]) {
+    assert.equal(isValidIndianTruckNumber(value), true);
+  }
+  assert.equal(normalizeTruckNumber(" rj 14 ab 1234 "), "RJ14AB1234");
+  for (const value of ["XX14AB1234", "RJ1431234", "RJ14AB123", "RJ14AB12345", "1234AB1234"]) {
+    assert.equal(isValidIndianTruckNumber(value), false);
+  }
+});
+
+test("truck keyboard mode follows cursor position and number-without-series format", () => {
+  assert.equal(truckKeyboardSection("RJ", 2), "rto");
+  assert.equal(truckKeyboardMode("RJ", 2), "numeric");
+  assert.equal(truckKeyboardMode("RJ14", 4), "text");
+  assert.equal(truckKeyboardMode("RJ14AB", 6), "text");
+  assert.equal(truckKeyboardMode("RJ14ABC", 7), "numeric");
+  assert.equal(truckKeyboardMode("HP122190", 4), "numeric");
+  assert.equal(truckKeyboardSection("RJ14AB12", 8), "final");
+});
+
+test("recent truck suggestions are valid, normalized, unique and newest first", () => {
+  assert.deepEqual(uniqueRecentTruckNumbers([
+    { truckNo: "rj 14 ab 1234", dateTime: "2026-12-20T10:00:00Z" },
+    { truckNo: "RJ14AB1234", dateTime: "2026-12-24T10:00:00Z" },
+    { truckNo: "HP122190", dateTime: "2026-12-23T10:00:00Z" },
+    { truckNo: "XX14AB1234", dateTime: "2026-12-25T10:00:00Z" }
+  ]), ["RJ14AB1234", "HP122190"]);
+});
 
 test("opening quantity accepts zero and rejects empty, non-numeric and negative values", () => {
   for (const value of [0, "0", "0.25"]) {
@@ -413,23 +443,23 @@ test("movement selection must match the Stack Card plant, BIN, and material", ()
 
 test("movement duplicate rules compare the required fields and normalize vehicle and document text", () => {
   const inward: DuplicateTransactionValues = {
-    type: "INWARD", plantCode: "ID20", binNo: "A04",
+    type: "INWARD", plantCode: "ID20", binNo: "A04", stackCardId: "64b000000000000000000001",
     truckNo: " up12dt8090 ", documentNo: " doc-9001 ", qty: 320
   };
-  assert.equal(shouldCheckTransactionDuplicate({ ...inward, transitType: "Inward Entry" }), true);
-  assert.equal(shouldCheckTransactionDuplicate({ ...inward, transitType: "BIN to BIN Move" }), false);
-  assert.equal(shouldCheckTransactionDuplicate({ ...inward, documentNo: " ", transitType: "Inward Entry" }), false);
+  assert.equal(shouldCheckTransactionDuplicate({ truckNo: inward.truckNo, documentNo: inward.documentNo }), true);
+  assert.equal(shouldCheckTransactionDuplicate({ truckNo: "", documentNo: inward.documentNo }), false);
 
   const matchingInward = { ...inward, truckNo: "UP12DT8090", documentNo: "DOC-9001" };
   assert.equal(matchesDuplicateTransaction(matchingInward, inward), true);
-  assert.equal(matchesDuplicateTransaction({ ...matchingInward, qty: 321 }, inward), false);
   assert.equal(matchesDuplicateTransaction({ ...matchingInward, documentNo: "DOC-9002" }, inward), false);
+  assert.equal(matchesDuplicateTransaction({ ...matchingInward, truckNo: "UP12DT8091" }, inward), false);
+  assert.equal(matchesDuplicateTransaction({ ...matchingInward, binNo: "A05" }, inward), false);
+  assert.equal(matchesDuplicateTransaction({ ...matchingInward, qty: 321 }, inward), false);
   assert.equal(matchesDuplicateTransaction({ ...matchingInward, type: "OUTWARD" }, inward), false);
   assert.equal(matchesDuplicateTransaction({ ...matchingInward, isDeleted: true }, inward), false);
 
   const outward: DuplicateTransactionValues = { ...inward, type: "OUTWARD" };
-  assert.equal(shouldCheckTransactionDuplicate({ ...outward, transitType: " Dispatch " }), true);
-  assert.equal(shouldCheckTransactionDuplicate({ ...outward, transitType: "Customer Rejection" }), false);
+  assert.equal(shouldCheckTransactionDuplicate({ truckNo: outward.truckNo, documentNo: outward.documentNo }), true);
   assert.equal(
     transactionDuplicateLockKey("INWARD", " id20 ", " a04 "),
     transactionDuplicateLockKey("INWARD", "ID20", "A04")
@@ -443,16 +473,12 @@ test("movement duplicate rules compare the required fields and normalize vehicle
 test("movement duplicate messages use the existing entry's date and stored full name", () => {
   const dateTime = new Date("2026-03-04T05:06:00.000Z");
   const existing = {
-    type: "INWARD" as const, plantCode: "ID20", binNo: "A04", truckNo: "UP12DT8090",
+    type: "INWARD" as const, plantCode: "ID20", binNo: "A04", stackCardId: "64b000000000000000000001", truckNo: "UP12DT8090",
     documentNo: "DOC-9001", qty: 320, dateTime, createdBy: { fullName: "Priya Singh" }
   };
   assert.equal(
     duplicateTransactionMessage(existing),
-    `This entry already taken on ${dateTime.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} by Priya Singh`
-  );
-  assert.equal(
-    duplicateTransactionMessage({ ...existing, type: "OUTWARD" }),
-    `This Outward Entry already taken on ${dateTime.toLocaleDateString("en-IN", { dateStyle: "medium" })} by Priya Singh`
+    "Duplicate Entry – Document DOC-9001 against already taken entry of Qty 320 by user Priya Singh on dated 04-Mar-2026"
   );
 });
 

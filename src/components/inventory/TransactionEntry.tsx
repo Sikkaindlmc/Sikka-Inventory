@@ -17,6 +17,9 @@ import { STACK_CARD_DUPLICATE_MESSAGE } from "@/lib/duplicateValidation";
 import { isMaterialAssignedToPlant } from "@/lib/materialPlants";
 import { openingQuantitySchema } from "@/lib/openingQuantity";
 import { useI18n } from "@/i18n";
+import TruckNumberField from "@/components/inventory/TruckNumberField";
+import { isValidIndianTruckNumber, INDIAN_TRUCK_NUMBER_MESSAGE } from "@/lib/vehicleRegistration";
+import { financialYearBounds } from "@/lib/financialYear";
 
 type StackCardCategoryOption = { _id: string; name: string };
 type PendingBinTransfer = {
@@ -39,7 +42,7 @@ function cardMaterial(card?: StackCard) {
 }
 function createRequestId() { return crypto.randomUUID().replaceAll("-", "").slice(0, 24); }
 
-export default function TransactionEntry({ type, user, options: suppliedOptions, onClose, onSaved }: { type: "INWARD" | "OUTWARD" | "OPENING"; user: User; options?: StockOptions; onClose: () => void; onSaved: (stackCardId?: string) => void }) {
+export default function TransactionEntry({ type, user, options: suppliedOptions, financialYear, onClose, onSaved }: { type: "INWARD" | "OUTWARD" | "OPENING"; user: User; options?: StockOptions; financialYear: string; onClose: () => void; onSaved: (stackCardId?: string) => void }) {
   const { t } = useI18n();
   const { data: loadedOptions } = useStockOptions("inventory");
   const options = suppliedOptions || loadedOptions;
@@ -109,14 +112,14 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   const selectedCategory = categoryOptions.find(category => category._id === values.categoryId);
   const rangeBins = enumerateBinRanges(ranges);
   const cardBinsKey = type !== "OPENING" && values.plantCode
-    ? `/api/stack-cards?view=bins&plantCode=${encodeURIComponent(values.plantCode)}`
+    ? `/api/stack-cards?view=bins&financialYear=${encodeURIComponent(financialYear)}&plantCode=${encodeURIComponent(values.plantCode)}`
     : null;
   const { data: cardBinData, error: cardBinsError, isLoading: cardBinsLoading } = useSWR<{ bins: string[] }>(
     cardBinsKey, fetcher, { revalidateOnMount: true, dedupingInterval: 0 }
   );
   const cardBins = cardBinData?.bins || [];
   const cardListKey = type !== "OPENING" && values.plantCode && values.binNo
-    ? `/api/stack-cards?plantCode=${encodeURIComponent(values.plantCode)}&binNo=${encodeURIComponent(values.binNo)}`
+    ? `/api/stack-cards?financialYear=${encodeURIComponent(financialYear)}&plantCode=${encodeURIComponent(values.plantCode)}&binNo=${encodeURIComponent(values.binNo)}`
     : null;
   const { data: cardList, error: cardsError, isLoading: cardsLoading } = useSWR<{ items: StackCard[] }>(
     cardListKey, fetcher, { revalidateOnMount: true, dedupingInterval: 0 }
@@ -133,7 +136,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   );
   const selectedConversionMaterial = conversionMaterials.find(material => material._id === values.conversionMaterialId);
   const conversionBinsKey = isConversion && values.plantCode && values.conversionMaterialId
-    ? `/api/stack-cards?view=bins&plantCode=${encodeURIComponent(values.plantCode)}&materialId=${encodeURIComponent(values.conversionMaterialId)}`
+    ? `/api/stack-cards?view=bins&financialYear=${encodeURIComponent(financialYear)}&plantCode=${encodeURIComponent(values.plantCode)}&materialId=${encodeURIComponent(values.conversionMaterialId)}`
     : null;
   const {
     data: conversionBinsData,
@@ -211,6 +214,15 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   const previousTransferMoveQty = useRef<number | null>(null);
 
   useEffect(() => {
+    const bounds = financialYearBounds(financialYear);
+    const now = new Date();
+    const selectedCurrent = now >= bounds.start && now < bounds.end;
+    const target = selectedCurrent ? now : bounds.start;
+    const local = new Date(target.getTime() - target.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    setValues(current => ({ ...current, dateTime: local }));
+  }, [financialYear]);
+
+  useEffect(() => {
     if (!binTransfer || type !== "OUTWARD" || transferMoveQty <= 0) {
       previousTransferMoveQty.current = null;
       return;
@@ -284,6 +296,13 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting.current) return;
+    if (type !== "OPENING" && values.truckNo &&
+        !isInternalTransfer(values.transitType) &&
+        !isConversion &&
+        !isValidIndianTruckNumber(values.truckNo)) {
+      toast.error(t(INDIAN_TRUCK_NUMBER_MESSAGE));
+      return;
+    }
     if (type === "OPENING" && !openingQuantitySchema.safeParse(values.qty).success) {
       toast.error(t("Enter a valid opening quantity of 0 or more."));
       return;
@@ -327,7 +346,8 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
         const result = await api("/api/inventory/stack-card", "POST", {
           plantCode: values.plantCode, binNo: values.binNo, materialId: values.materialId,
           categoryId: selectedCategory._id, openingQty: Number(values.qty),
-          openingDateTime: new Date(values.dateTime).toISOString()
+          openingDateTime: new Date(values.dateTime).toISOString(),
+          financialYear
         });
         const stackCardId = typeof result.item === "object" && result.item !== null && "_id" in result.item
           ? String(result.item._id) : undefined;
@@ -350,7 +370,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
           await api(type === "INWARD" ? "/api/inventory/inward" : "/api/inventory/outward", "POST", {
             plantCode: values.plantCode, binNo: selectedCard.binNo, materialId: selectedCardMaterialId,
             stackCardId: selectedCard._id, qty: Number(values.qty), requestId: requestId.current,
-            transitType: values.transitType,
+            transitType: values.transitType, financialYear,
             truckNo: values.truckNo, documentNo: values.documentNo,
             ...(type === "OUTWARD" && binTransfer ? {
               shortageKg: Number(shortageKg),
@@ -388,6 +408,9 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
       : Boolean(selectedCard && !cardsLoading)) &&
     (type === "OPENING" || (configuredTransitType && Number.isFinite(movementQuantity) && movementQuantity > 0)) &&
     conversionSelectionComplete &&
+    (type === "OPENING" || !values.truckNo ||
+      isInternalTransfer(values.transitType) || isConversion ||
+      isValidIndianTruckNumber(values.truckNo)) &&
     !busy &&
     !(type === "OUTWARD" && (transferAccounting?.balanceQtyDelta ?? Number(values.qty)) > available) &&
     !(type === "OUTWARD" && binTransfer && transferWeightInsufficient) &&
@@ -537,7 +560,13 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
           {!pendingTransfersLoading && !pendingTransfersError && !pendingTransfers.length && <p role="status" className="mt-1 text-xs text-amber-700">{t("No pending BIN transfers are available for this material and category.")}</p>}
           {selectedPendingTransfer && <p className="mt-1 text-xs font-semibold text-forest">FROM BIN - {selectedPendingTransfer.sourceBinNo} · {fmt(selectedPendingTransfer.pendingQty)} {selectedQtyType || ""} pending</p>}
         </Field>}
-        {type !== "OPENING" && !binTransfer && !isConversion && <Field label="Truck No."><input disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))} value={values.truckNo} onChange={e => set("truckNo", e.target.value)} className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-400`}/></Field>}
+        {type !== "OPENING" && !binTransfer && !isConversion && (
+          <TruckNumberField
+            disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))}
+            value={values.truckNo}
+            onChange={value => set("truckNo", value)}
+          />
+        )}
         {type !== "OPENING" && !binTransfer && !isConversion && <Field label="Document No."><input disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))} value={values.documentNo} onChange={e => set("documentNo", e.target.value)} className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-400`}/></Field>}
       </div>
       {type === "OUTWARD" && binTransfer && <section className="space-y-3 rounded-xl border border-line bg-white p-3">

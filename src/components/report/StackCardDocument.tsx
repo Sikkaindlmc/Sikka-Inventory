@@ -23,6 +23,7 @@ const styles = StyleSheet.create({
   companyNameCell: { backgroundColor: "#cfe2f3" },
   materialMetaRow: { backgroundColor: "#d9d9d9" },
   logoTitle: { height: 21, width: "100%", flexDirection: "row", justifyContent: "center", alignItems: "center" },
+  fyLabel: { fontSize: 7, fontWeight: 700, textAlign: "center" },
   logo: { width: 17, height: 17, objectFit: "contain", marginRight: 4 },
   logoFallback: { width: 17, marginRight: 4, fontSize: 17, fontWeight: 700, textAlign: "center" },
   title: { fontSize: 10, fontWeight: 700, textDecoration: "underline" },
@@ -109,7 +110,7 @@ export default function StackCardDocument({ data, selectedPages }: { data: Stack
           <MetaCell width="12%" style="companyNameCell">
             <View style={styles.logoTitle}>
               {card.plant.companyLogo ? <Image src={card.plant.companyLogo} style={styles.logo}/> : <Text style={styles.logoFallback}>S</Text>}
-              <Text style={styles.title}>Stack Card</Text>
+              <View><Text style={styles.title}>Stack Card</Text><Text style={styles.fyLabel}>FY: {card.stackCard.financialYear || "2026-27"}</Text></View>
             </View>
           </MetaCell>
           <MetaCell width="12%" style="labelCell"><Text style={styles.label}>Company Name</Text></MetaCell>
