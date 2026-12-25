@@ -1,5 +1,6 @@
 import type { Tx } from "@/types";
 import { isBinToBinTransfer } from "@/lib/transitType";
+import { latestActionFullName as getLatestActionFullName } from "@/lib/transactionActor";
 
 export const STACK_CARD_COLUMNS = [
   { title: "Date", width: "9%" },
@@ -41,7 +42,7 @@ export function formatStackCardWeightMT(value: number) {
 }
 
 export function latestActionFullName(tx: Tx) {
-  return tx.supervisorName || tx.editedBy?.fullName || tx.createdBy.fullName;
+  return getLatestActionFullName(tx);
 }
 
 function formatStackCardDocumentNo(tx: Tx) {

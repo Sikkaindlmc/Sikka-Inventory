@@ -34,6 +34,7 @@ import {
 import { resolveUserFinancialYear } from "@/lib/financialYear";
 import { recalculateFinancialYearCascade } from "@/lib/financialYearCascade";
 import { isValidIndianTruckNumber, INDIAN_TRUCK_NUMBER_MESSAGE } from "@/lib/vehicleRegistration";
+import { setLatestNonAdminEditor } from "@/lib/transactionActor";
 
 type Context = { params: { id: string } };
 const editSchema = z.object({
@@ -329,7 +330,7 @@ async function patchConversionHandler(
         targetMaterial: conversionMaterial
       });
 
-      const editor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName };
+      const editor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName, role: user.role };
       const editedAt = new Date();
       const outwardPrev: Record<string, unknown> = {};
       const outwardNext: Record<string, unknown> = {};
@@ -367,9 +368,7 @@ async function patchConversionHandler(
 
       const auditEntries: Array<Record<string, unknown>> = [];
       if (Object.keys(outwardPrev).length) {
-        sourceTx.editedBy = editor;
-        sourceTx.editedAt = editedAt;
-        if (user.role !== "admin") sourceTx.supervisorName = user.fullName;
+        setLatestNonAdminEditor(sourceTx, user, editedAt);
         sourceTx.editHistory.push({ editedBy: editor, editedAt, previousValues: outwardPrev, newValues: outwardNext });
         await sourceTx.save({ session });
         auditEntries.push({
@@ -379,9 +378,7 @@ async function patchConversionHandler(
         });
       }
       if (Object.keys(inwardPrev).length) {
-        inwardTx.editedBy = editor;
-        inwardTx.editedAt = editedAt;
-        if (user.role !== "admin") inwardTx.supervisorName = user.fullName;
+        setLatestNonAdminEditor(inwardTx, user, editedAt);
         inwardTx.editHistory.push({ editedBy: editor, editedAt, previousValues: inwardPrev, newValues: inwardNext });
         await inwardTx.save({ session });
         auditEntries.push({
@@ -719,7 +716,7 @@ async function patchHandler(request: Request, context: Context) {
           if (duplicate) throw new Error(duplicateTransactionMessage(duplicate));
         }
 
-        const editor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName };
+        const editor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName, role: user.role };
         const editedAt = new Date();
         const sourceDateChanged = isTransferOutward && input.dateTime !== undefined &&
           input.dateTime.getTime() !== transaction.dateTime.getTime();
@@ -854,9 +851,7 @@ async function patchHandler(request: Request, context: Context) {
           }
 
           if (Object.keys(previousValues).length) {
-            row.editedBy = editor;
-            row.editedAt = editedAt;
-            if (user.role !== "admin") row.supervisorName = user.fullName;
+            setLatestNonAdminEditor(row, user, editedAt);
             row.editHistory.push({ editedBy: editor, editedAt, previousValues, newValues });
             await row.save({ session });
             auditEntries.push({
@@ -894,10 +889,7 @@ async function patchHandler(request: Request, context: Context) {
             inward.isDeleted = true;
             inward.deletedBy = editor;
             inward.deletedAt = editedAt;
-            inward.editedBy = editor;
-            inward.editedAt = editedAt;
-            if (user.role !== "admin") inward.supervisorName = user.fullName;
-            if (user.role !== "admin") inward.supervisorName = user.fullName;
+            setLatestNonAdminEditor(inward, user, editedAt);
             inward.editHistory.push({
               editedBy: editor, editedAt: editedAt, previousValues,
               newValues: { isDeleted: true, reason: "BIN transfer allocations updated" }
@@ -933,9 +925,7 @@ async function patchHandler(request: Request, context: Context) {
               if (sourceVehicleChanged) setTracked(keeper, "transferVehicleNo", nextTransferVehicleNo, previousValues, newValues);
               if (sourceDocumentChanged) setTracked(keeper, "transferDocumentNo", nextTransferDocumentNo, previousValues, newValues);
               if (Object.keys(previousValues).length) {
-                keeper.editedBy = editor;
-                keeper.editedAt = editedAt;
-                if (user.role !== "admin") keeper.supervisorName = user.fullName;
+                setLatestNonAdminEditor(keeper, user, editedAt);
                 keeper.editHistory.push({ editedBy: editor, editedAt, previousValues, newValues });
                 await keeper.save({ session });
                 destinationAuditEntries.push({
@@ -984,8 +974,7 @@ async function patchHandler(request: Request, context: Context) {
               duplicate.isDeleted = true;
               duplicate.deletedBy = editor;
               duplicate.deletedAt = editedAt;
-              duplicate.editedBy = editor;
-              duplicate.editedAt = editedAt;
+              setLatestNonAdminEditor(duplicate, user, editedAt);
               duplicate.editHistory.push({
                 editedBy: editor, editedAt, previousValues,
                 newValues: { isDeleted: true, reason: "Duplicate linked destination row" }
@@ -1033,8 +1022,7 @@ async function patchHandler(request: Request, context: Context) {
             inward.isDeleted = true;
             inward.deletedBy = editor;
             inward.deletedAt = editedAt;
-            inward.editedBy = editor;
-            inward.editedAt = editedAt;
+            setLatestNonAdminEditor(inward, user, editedAt);
             inward.editHistory.push({
               editedBy: editor, editedAt, previousValues,
               newValues: { isDeleted: true, reason: "Source Outward changed from BIN to BIN Move" }
@@ -1098,8 +1086,7 @@ async function patchHandler(request: Request, context: Context) {
             const previousValues = { documentNo: transferParentForUpdate.documentNo };
             const newValues = { documentNo: nextDocumentNo, allocatedQty };
             transferParentForUpdate.documentNo = nextDocumentNo;
-            transferParentForUpdate.editedBy = editor;
-            transferParentForUpdate.editedAt = editedAt;
+            setLatestNonAdminEditor(transferParentForUpdate, user, editedAt);
             transferParentForUpdate.editHistory.push({ editedBy: editor, editedAt, previousValues, newValues });
             await transferParentForUpdate.save({ session });
             auditEntries.push({
@@ -1136,8 +1123,7 @@ async function patchHandler(request: Request, context: Context) {
 
         if (!auditEntries.length) throw new Error("No entry changes were provided.");
         if (Object.keys(cardPrevious).length) {
-          stackCard.editedBy = editor;
-          stackCard.editedAt = editedAt;
+          setLatestNonAdminEditor(stackCard, user, editedAt);
           stackCard.editHistory.push({ editedBy: editor, editedAt, previousValues: cardPrevious, newValues: cardNext });
           await stackCard.save({ session });
         }
@@ -1220,7 +1206,7 @@ async function deleteHandler(request: Request, context: Context) {
         if (!associatedTransactions.some(row => row._id.equals(transaction._id))) {
           throw new Error("Transaction changed before deletion. Refresh and retry.");
         }
-        const editor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName };
+        const editor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName, role: user.role };
         const occurredAt = new Date();
         const stackCardId = stackCard?._id ?? transaction.stackCardId;
         const materialSnapshot = material ? {
@@ -1374,8 +1360,7 @@ async function deleteHandler(request: Request, context: Context) {
           const nextDocumentNo = transferDocumentLabel(Array.from(grouped.values()), pendingQty);
           if (previousValues.documentNo !== nextDocumentNo) {
             parentOutward.documentNo = nextDocumentNo;
-            parentOutward.editedBy = editor;
-            parentOutward.editedAt = occurredAt;
+            setLatestNonAdminEditor(parentOutward, user, occurredAt);
             parentOutward.editHistory.push({
               editedBy: editor, editedAt: occurredAt, previousValues,
               newValues: { documentNo: nextDocumentNo, allocatedQty, pendingQty }

@@ -9,6 +9,7 @@ import { isBinToBinTransfer } from "@/lib/transitType";
 import { findConfiguredTransitType, transitTypeConfigurationError } from "@/lib/transitTypeConfiguration";
 import { calculateBinTransfer, transferDocumentLabel } from "@/lib/binTransfer";
 import { withApiResponse } from "@/lib/apiResponse";
+import { setLatestNonAdminEditor } from "@/lib/transactionActor";
 
 const allocationSchema = z.object({
   outwardTransactionId: z.string().regex(/^[a-f\d]{24}$/i),
@@ -310,11 +311,9 @@ async function postHandler(request: Request) {
         const previousDocumentNo = outward.documentNo;
         const nextDocumentNo = transferDocumentLabel(Array.from(assignedByDestination.values()), updatedPendingQty);
         outward.documentNo = nextDocumentNo;
-        const actor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName };
+        const actor = { id: new mongoose.Types.ObjectId(user.id), fullName: user.fullName, role: user.role };
         const occurredAt = new Date();
-        outward.editedBy = actor;
-        outward.editedAt = occurredAt;
-        if (user.role !== "admin") outward.supervisorName = user.fullName;
+        setLatestNonAdminEditor(outward, user, occurredAt);
         outward.editHistory.push({
           editedBy: actor,
           editedAt: occurredAt,

@@ -15,6 +15,7 @@ import { hasPlantAccess } from "@/lib/permissions";
 import { openingQuantitySchema } from "@/lib/openingQuantity";
 import { resolveUserFinancialYear } from "@/lib/financialYear";
 import { recalculateFinancialYearCascade } from "@/lib/financialYearCascade";
+import { setLatestNonAdminEditor } from "@/lib/transactionActor";
 
 type Context = { params: { id: string } };
 const editSchema = z.object({
@@ -191,8 +192,7 @@ async function patchHandler(request: Request, context: Context) {
             }
           }
           if (Object.keys(previousValues).length) {
-            transaction.editedBy = legacyEditor;
-            transaction.editedAt = editedAt;
+            setLatestNonAdminEditor(transaction, user, editedAt);
             transaction.editHistory.push({ editedBy: editor, editedAt, previousValues, newValues });
             await transaction.save({ session });
           }
@@ -203,6 +203,7 @@ async function patchHandler(request: Request, context: Context) {
         if (negativeAt) throw new Error(`This edit would make the running balance negative on ${new Date(negativeAt).toLocaleString("en-IN")}.`);
         const negativeWeightAt = negativeWeightDate(transactions, material.qtyType, material.packWeight);
         if (negativeWeightAt) throw new Error(`This edit would make the running weight negative on ${new Date(negativeWeightAt).toLocaleString("en-IN")}.`);
+        const cardEditorUpdate = user.role === "admin" ? {} : { editedBy: legacyEditor, editedAt };
         const result = await StackCard.updateOne(
           { _id: card._id },
           {
@@ -218,8 +219,7 @@ async function patchHandler(request: Request, context: Context) {
               categoryNormalized: duplicateFields.categoryNormalized,
               openingQty: newCardValues.openingQty,
               openingDateTime: newCardValues.openingDateTime,
-              editedBy: legacyEditor,
-              editedAt
+              ...cardEditorUpdate
             },
             $push: {
               editHistory: {

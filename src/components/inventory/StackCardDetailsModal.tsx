@@ -7,6 +7,7 @@ import EmptyState from "@/components/common/EmptyState";
 import Loader from "@/components/common/Loader";
 import Modal from "@/components/common/Modal";
 import { useI18n } from "@/i18n";
+import { latestActionFullName } from "@/lib/transactionActor";
 
 function previousBalance(tx: Tx) {
   if (tx.isDeleted) return tx.balance;
@@ -65,7 +66,7 @@ export default function StackCardDetailsModal({ stackCardId, onClose }: { stackC
                 <Info label="Previous Balance" value={`${fmt(previousBalance(tx))} ${unit}`} deleted={tx.isDeleted}/>
                 <Info label="Updated Balance" value={`${fmt(tx.balance)} ${unit}`} deleted={tx.isDeleted}/>
                 <Info label="Reference / Details" value={reference(tx, t)} deleted={tx.isDeleted}/>
-                <Info label="Entered By" value={tx.supervisorName || tx.editedBy?.fullName || tx.createdBy.fullName} deleted={tx.isDeleted}/>
+                <Info label="Entered By" value={latestActionFullName(tx)} deleted={tx.isDeleted}/>
               </div>
             </article>)}</div>
           </>}
@@ -135,7 +136,7 @@ function HistoryRow({ tx, unit }: { tx: Tx; unit: string }) {
     <td className={`px-3 py-3 text-right ${strike}`}>{fmt(previousBalance(tx))} {unit}</td>
     <td className={`px-3 py-3 text-right font-semibold ${strike}`}>{fmt(tx.balance)} {unit}</td>
     <td className={`max-w-56 px-3 py-3 ${strike}`}>{reference(tx, t)}</td>
-    <td className={`px-3 py-3 ${strike}`}>{tx.supervisorName || tx.editedBy?.fullName || tx.createdBy.fullName}</td>
+    <td className={`px-3 py-3 ${strike}`}>{latestActionFullName(tx)}</td>
   </tr>;
 }
 

@@ -8,6 +8,7 @@ import { resolveUserFinancialYear, financialYearBounds } from "@/lib/financialYe
 import { endOfLocalDay } from "@/lib/date";
 import { getLatestCardBalance, movementWeightKg, quantityWeightKg } from "@/lib/stockCalc";
 import { withApiResponse } from "@/lib/apiResponse";
+import { latestActionFullName } from "@/lib/transactionActor";
 
 const querySchema = z.object({
   financialYear: z.string().optional(),
@@ -120,7 +121,7 @@ async function getHandler(request: Request) {
           documentNo: transaction.documentNo || "",
           balanceQty: runningQty,
           weightMT: runningWeightKg / 1000,
-          supervisor: transaction.supervisorName || transaction.editedBy?.fullName || transaction.createdBy?.fullName || ""
+          supervisor: latestActionFullName(transaction)
         });
       }
     }

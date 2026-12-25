@@ -11,6 +11,7 @@ import DeleteTransactionDialog from "@/components/inventory/DeleteTransactionDia
 import EntryUpdateEditDialog from "@/components/inventory/EntryUpdateEditDialog";
 import { useI18n } from "@/i18n";
 import { isBinTransferDestination, isConversionDestination } from "@/lib/transactionDeletion";
+import { formatRecentTransactionActors } from "@/lib/transactionActor";
 
 type EntryResult = { items: Tx[]; page: number; pages: number; total: number };
 type BinResult = { bins: string[] };
@@ -169,7 +170,7 @@ export default function EntryUpdateDialog({
                         <td className="whitespace-nowrap px-3 py-3">{entry.isDeleted
                           ? <span className="rounded-full bg-slate-200 px-2 py-1 text-[9px] font-semibold text-slate-600 no-underline">{t("Deleted")}</span>
                           : <span className="text-[10px] text-emerald-700">{t("Active")}</span>}</td>
-                        {user.role === "admin" && <td className={`px-3 py-3 ${strike}`}>{entry.supervisorName || entry.editedBy?.fullName || entry.createdBy.fullName}</td>}
+                        {user.role === "admin" && <td className={`px-3 py-3 ${strike}`}>{formatRecentTransactionActors(entry)}</td>}
                         <td className="px-3 py-2">
                           {!entry.isDeleted ? <div className="flex items-center justify-end gap-1">
                             <button type="button" onClick={() => setEditing(entry)} aria-label={t("Edit {type} entry", { type: t(entry.type) })} className="grid h-9 w-9 place-items-center rounded-lg border border-line hover:bg-canvas"><Pencil size={14}/></button>

@@ -23,6 +23,11 @@ import {
   isBinTransferDestination, isConversionDestination, isConversionTransaction,
   normalizeDeleteConfirmation, transactionDeleteConfirmationSchema, transactionLockKey
 } from "../src/lib/transactionDeletion";
+import {
+  formatRecentTransactionActors,
+  latestActionFullName,
+  setLatestNonAdminEditor
+} from "../src/lib/transactionActor";
 import { formatStackCardPageSerial, parseStackCardPageRange, splitStackCardRows, STACK_CARD_ROWS_PER_PAGE, stackCardPageCount } from "../src/lib/stackCardLayout";
 import { buildStackCardDisplayRows, formatStackCardWeightMT, STACK_CARD_COLUMNS } from "../src/lib/stackCardDisplayRows";
 import { stackCardFileName } from "../src/lib/stackCardFileName";
@@ -964,4 +969,51 @@ test("a category rename is resolved through its historical name and empty labels
   assert.equal(result[0].categoryId, "category-id");
   assert.equal(result[0].categoryName, "Premium");
   assert.equal(result[1].categoryName, "Uncategorised");
+});
+
+test("transaction creator and editor display ignores Admin edits", () => {
+  const record: any = {
+    createdBy: { fullName: "Suryabhan Singh" },
+    editHistory: []
+  };
+
+  assert.equal(formatRecentTransactionActors(record), "Created by: Suryabhan Singh");
+  assert.equal(latestActionFullName(record), "Suryabhan Singh");
+
+  setLatestNonAdminEditor(record, {
+    id: "64b000000000000000000001",
+    fullName: "Ajay Somra",
+    role: "admin"
+  }, new Date("2026-04-01T10:00:00Z"));
+  assert.equal(formatRecentTransactionActors(record), "Created by: Suryabhan Singh");
+
+  setLatestNonAdminEditor(record, {
+    id: "64b000000000000000000002",
+    fullName: "Shiv Prasad",
+    role: "sub-user"
+  }, new Date("2026-04-02T10:00:00Z"));
+  record.editHistory.push({
+    editedBy: { fullName: "Shiv Prasad", role: "sub-user" },
+    editedAt: new Date("2026-04-02T10:00:00Z")
+  });
+  assert.equal(
+    formatRecentTransactionActors(record),
+    "Created by: Suryabhan Singh / Edited by: Shiv Prasad"
+  );
+  assert.equal(latestActionFullName(record), "Shiv Prasad");
+
+  setLatestNonAdminEditor(record, {
+    id: "64b000000000000000000003",
+    fullName: "Ajay Somra",
+    role: "admin"
+  }, new Date("2026-04-03T10:00:00Z"));
+  record.editHistory.push({
+    editedBy: { fullName: "Ajay Somra", role: "admin" },
+    editedAt: new Date("2026-04-03T10:00:00Z")
+  });
+  assert.equal(
+    formatRecentTransactionActors(record),
+    "Created by: Suryabhan Singh / Edited by: Shiv Prasad"
+  );
+  assert.equal(latestActionFullName(record), "Shiv Prasad");
 });
