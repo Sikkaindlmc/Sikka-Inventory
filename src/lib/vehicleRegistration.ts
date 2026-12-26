@@ -9,7 +9,15 @@ export const INDIAN_TRUCK_NUMBER_MESSAGE =
   "Enter a valid Indian vehicle registration number (for example RJ14AB1234).";
 
 export function normalizeTruckNumber(value: string) {
-  return value.replace(/\s+/g, "").toUpperCase();
+  return value.replace(/[\s-]+/g, "").toUpperCase();
+}
+
+export function filterTruckNumbersByPrefix(truckNumbers: string[], prefix: string) {
+  const normalizedPrefix = normalizeTruckNumber(prefix);
+  if (!normalizedPrefix) return [];
+  return truckNumbers.filter(truckNo =>
+    normalizeTruckNumber(truckNo).startsWith(normalizedPrefix)
+  );
 }
 
 export function isValidIndianTruckNumber(value: string) {

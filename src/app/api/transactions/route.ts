@@ -71,21 +71,24 @@ async function getHandler(request: Request) {
       financialYear
     };
     if (view === "truck-suggestions") {
+      const stackCardId = url.searchParams.get("stackCardId") || "";
+      if (!mongoose.Types.ObjectId.isValid(stackCardId)) {
+        return NextResponse.json({ items: [] });
+      }
       const cutoff = new Date();
-      cutoff.setDate(cutoff.getDate() - 15);
+      cutoff.setDate(cutoff.getDate() - 30);
       const records = await Transaction.find({
         ...filter,
-        $or: [
-          { truckNo: { $nin: ["", null] } },
-          { transferVehicleNo: { $nin: ["", null] } }
-        ],
+        stackCardId: new mongoose.Types.ObjectId(stackCardId),
+        type: { $in: ["INWARD", "OUTWARD"] },
+        truckNo: { $nin: ["", null] },
         isDeleted: { $ne: true },
         dateTime: { $gte: cutoff }
-      }).select("truckNo transferVehicleNo dateTime").sort({ dateTime: -1, _id: -1 }).limit(1000).lean();
-      const suggestionRecords = records.flatMap(record => [
-        { truckNo: record.truckNo, dateTime: record.dateTime },
-        { truckNo: record.transferVehicleNo || "", dateTime: record.dateTime }
-      ]);
+      }).select("truckNo dateTime").sort({ dateTime: -1, _id: -1 }).limit(1000).lean();
+      const suggestionRecords = records.map(record => ({
+        truckNo: record.truckNo,
+        dateTime: record.dateTime
+      }));
       return NextResponse.json({
         items: uniqueRecentTruckNumbers(suggestionRecords)
       });

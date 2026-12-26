@@ -47,13 +47,14 @@ import {
 } from "../src/lib/transitType";
 import { isProfilePhotoMimeType, isProfilePhotoSizeAllowed, MAX_PROFILE_PHOTO_BYTES } from "../src/lib/profileImage";
 import { openingQuantitySchema } from "../src/lib/openingQuantity";
-import { isValidIndianTruckNumber, normalizeTruckNumber, uniqueRecentTruckNumbers, truckKeyboardMode, truckKeyboardSection } from "../src/lib/vehicleRegistration";
+import { filterTruckNumbersByPrefix, isValidIndianTruckNumber, normalizeTruckNumber, uniqueRecentTruckNumbers, truckKeyboardMode, truckKeyboardSection } from "../src/lib/vehicleRegistration";
 
 test("Indian truck numbers normalize and validate state, RTO, series and final number", () => {
   for (const value of ["RJ14AB1234", "HR26CD1234", "UP16AB1234", "GJ01A1234", "DL01AB1234", "HP122190", "HP142790"]) {
     assert.equal(isValidIndianTruckNumber(value), true);
   }
   assert.equal(normalizeTruckNumber(" rj 14 ab 1234 "), "RJ14AB1234");
+  assert.equal(normalizeTruckNumber("GJ-18-BX-0012"), "GJ18BX0012");
   for (const value of ["XX14AB1234", "RJ1431234", "RJ14AB123", "RJ14AB12345", "1234AB1234"]) {
     assert.equal(isValidIndianTruckNumber(value), false);
   }
@@ -76,6 +77,33 @@ test("recent truck suggestions are valid, normalized, unique and newest first", 
     { truckNo: "HP122190", dateTime: "2026-12-23T10:00:00Z" },
     { truckNo: "XX14AB1234", dateTime: "2026-12-25T10:00:00Z" }
   ]), ["RJ14AB1234", "HP122190"]);
+});
+
+test("truck suggestions match only the normalized prefix typed", () => {
+  const truckNumbers = [
+    "GJ18BW0012",
+    "GJ18BV3519",
+    "GJ18BW5638",
+    "GJ18BX1234",
+    "GJ18BX5678",
+    "MH12AB1234"
+  ];
+  assert.deepEqual(filterTruckNumbersByPrefix(truckNumbers, "GJ18"), [
+    "GJ18BW0012",
+    "GJ18BV3519",
+    "GJ18BW5638",
+    "GJ18BX1234",
+    "GJ18BX5678"
+  ]);
+  assert.deepEqual(filterTruckNumbersByPrefix(truckNumbers, "gj 18 - bw"), [
+    "GJ18BW0012",
+    "GJ18BW5638"
+  ]);
+  assert.deepEqual(filterTruckNumbersByPrefix(truckNumbers, "GJ18BX"), [
+    "GJ18BX1234",
+    "GJ18BX5678"
+  ]);
+  assert.deepEqual(filterTruckNumbersByPrefix(truckNumbers, "MH12AB"), ["MH12AB1234"]);
 });
 
 test("opening quantity accepts zero and rejects empty, non-numeric and negative values", () => {

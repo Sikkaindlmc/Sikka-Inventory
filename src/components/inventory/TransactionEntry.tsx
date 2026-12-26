@@ -564,6 +564,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
           <TruckNumberField
             disabled={Boolean(values.transitType && isInternalTransfer(values.transitType))}
             value={values.truckNo}
+            stackCardId={values.stackCardId}
             onChange={value => set("truckNo", value)}
           />
         )}

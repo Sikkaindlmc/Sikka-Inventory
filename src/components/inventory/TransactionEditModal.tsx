@@ -579,6 +579,7 @@ function StandardTransactionEditModal({ transaction, onClose, onSaved }: { trans
         <TruckNumberField
           disabled={internalTransfer}
           value={values.truckNo}
+          stackCardId={String(transaction.stackCardId || "")}
           onChange={truckNo => setValues(current => ({ ...current, truckNo }))}
         />
         <Field label="Document No.">

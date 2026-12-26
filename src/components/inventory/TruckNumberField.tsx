@@ -1,11 +1,12 @@
 "use client";
 
 import useSWR from "swr";
-import { KeyboardEvent, useMemo, useRef, useState } from "react";
+import { KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import Field, { inputClass } from "@/components/common/Field";
 import { fetcher } from "@/lib/client";
 import {
   INDIAN_TRUCK_NUMBER_MESSAGE,
+  filterTruckNumbersByPrefix,
   isValidIndianTruckNumber,
   normalizeTruckNumber,
   truckKeyboardMode,
@@ -17,15 +18,21 @@ import {
 export default function TruckNumberField({
   value,
   onChange,
+  stackCardId,
   disabled = false
 }: {
   value: string;
   onChange: (value: string) => void;
+  stackCardId?: string;
   disabled?: boolean;
 }) {
-  const { data } = useSWR<{ items: string[] }>("/api/transactions?view=truck-suggestions", fetcher, {
+  const suggestionsKey = stackCardId
+    ? `/api/transactions?view=truck-suggestions&stackCardId=${encodeURIComponent(stackCardId)}`
+    : null;
+  const { data } = useSWR<{ items: string[] }>(suggestionsKey, fetcher, {
     revalidateOnFocus: true,
-    dedupingInterval: 30_000
+    revalidateOnMount: true,
+    dedupingInterval: 0
   });
   const [activeIndex, setActiveIndex] = useState(-1);
   const [focused, setFocused] = useState(false);
@@ -58,10 +65,12 @@ export default function TruckNumberField({
   }
   const suggestions = useMemo(() => {
     if (!focused || !normalized || disabled) return [];
-    return (data?.items || [])
-      .filter(truckNo => truckNo.includes(normalized))
-      .slice(0, 8);
+    return filterTruckNumbersByPrefix(data?.items || [], normalized).slice(0, 8);
   }, [data?.items, disabled, focused, normalized]);
+
+  useEffect(() => {
+    setActiveIndex(-1);
+  }, [normalized, stackCardId]);
 
   function selectSuggestion(truckNo: string) {
     onChange(truckNo);
