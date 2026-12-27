@@ -55,6 +55,15 @@ function logMovementFailure(request: Request, raw: unknown, error: unknown) {
   });
 }
 
+function escapeRegex(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function partialRegex(value: string) {
+  const trimmed = value.trim();
+  return trimmed ? new RegExp(escapeRegex(trimmed), "i") : null;
+}
+
 async function getHandler(request: Request) {
   try {
     const user = await requireUser("inventory");
@@ -93,17 +102,85 @@ async function getHandler(request: Request) {
         items: uniqueRecentTruckNumbers(suggestionRecords)
       });
     }
+    const andFilters: Record<string, unknown>[] = [];
+    const date = url.searchParams.get("date") || "";
+    const truck = url.searchParams.get("truck") || "";
+    const document = url.searchParams.get("document") || "";
+    const transit = url.searchParams.get("transit") || "";
+    const plantBin = url.searchParams.get("plantBin") || "";
+    const materialSearch = url.searchParams.get("material") || "";
+    const categorySearch = url.searchParams.get("categorySearch") || "";
+    const quantitySearch = url.searchParams.get("quantity") || "";
+    const enteredBy = url.searchParams.get("enteredBy") || "";
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      const start = new Date(`${date}T00:00:00.000Z`);
+      const end = new Date(start);
+      end.setUTCDate(end.getUTCDate() + 1);
+      if (!Number.isNaN(start.getTime())) {
+        andFilters.push({ dateTime: { $gte: start, $lt: end } });
+      }
+    }
+    if (truck.trim()) {
+      const normalizedTruck = truck.replace(/[\s-]+/g, "").toUpperCase();
+      if (normalizedTruck) {
+        const pattern = escapeRegex(normalizedTruck).split("").join("[\\s-]*");
+        andFilters.push({ truckNo: new RegExp(pattern, "i") });
+      }
+    }
+    const documentRegex = partialRegex(document);
+    if (documentRegex) andFilters.push({ documentNo: documentRegex });
+    const transitRegex = transit.trim() ? new RegExp(`^${escapeRegex(transit.trim())}$`, "i") : null;
+    if (transitRegex) andFilters.push({ transitType: transitRegex });
+    const plantBinRegex = partialRegex(plantBin);
+    if (plantBinRegex) {
+      andFilters.push({ $or: [{ plantCode: plantBinRegex }, { binNo: plantBinRegex }] });
+    }
+    const materialRegex = partialRegex(materialSearch);
+    if (materialRegex) {
+      const matchingMaterials = await Material.find({
+        $or: [{ materialCode: materialRegex }, { materialName: materialRegex }]
+      }).select("_id").lean();
+      andFilters.push({ materialId: { $in: matchingMaterials.map(item => item._id) } });
+    }
+    const categoryRegex = categorySearch.trim()
+      ? new RegExp(`^${escapeRegex(categorySearch.trim())}$`, "i")
+      : null;
+    if (categoryRegex) andFilters.push({ category: categoryRegex });
+    if (quantitySearch.trim()) {
+      const quantity = Number(quantitySearch.trim());
+      if (Number.isFinite(quantity)) andFilters.push({ qty: quantity });
+    }
+    const enteredByRegex = partialRegex(enteredBy);
+    if (enteredByRegex) {
+      andFilters.push({
+        $or: [
+          { "createdBy.fullName": enteredByRegex },
+          { "editHistory.editedBy.fullName": enteredByRegex },
+          { "editHistory.editedBy.name": enteredByRegex },
+          { "editHistory.editedBy.username": enteredByRegex }
+        ]
+      });
+    }
+    if (andFilters.length) filter.$and = andFilters;
+
     if (materialId) filter.materialId = new mongoose.Types.ObjectId(materialId);
     if (category) filter.category = category;
     const page = z.coerce.number().int().min(1).parse(url.searchParams.get("page") || "1");
     const limit = z.coerce.number().int().min(1).max(100).parse(url.searchParams.get("limit") || "50");
     const sortOrder = sort === "oldest" ? 1 : -1;
-    const [items, total] = await Promise.all([
+    const optionFilter = {
+      ...allowedPlantFilter(user, plantCode || undefined),
+      financialYear
+    };
+    const [items, total, transitTypes, categories] = await Promise.all([
       Transaction.find(filter)
         .populate("materialId", "materialCode materialName qtyType packWeight loose")
         .populate("conversionMaterialId", "materialCode materialName qtyType packWeight loose")
         .sort({ dateTime: sortOrder, _id: sortOrder }).skip((page - 1) * limit).limit(limit).lean(),
-      Transaction.countDocuments(filter)
+      Transaction.countDocuments(filter),
+      Transaction.distinct("transitType", optionFilter),
+      Transaction.distinct("category", optionFilter)
     ]);
     const itemsWithDeleteCounts = await Promise.all(items.map(async item => {
       if (item.type !== "OPENING") return item;
@@ -125,7 +202,14 @@ async function getHandler(request: Request) {
       });
       return { ...item, relatedTransactionCount };
     }));
-    return NextResponse.json({ items: itemsWithDeleteCounts, page, pages: Math.ceil(total / limit), total });
+    return NextResponse.json({
+      items: itemsWithDeleteCounts,
+      page,
+      pages: Math.ceil(total / limit),
+      total,
+      transitTypes: transitTypes.filter((value): value is string => typeof value === "string" && Boolean(value.trim())).sort((left, right) => left.localeCompare(right)),
+      categories: categories.filter((value): value is string => typeof value === "string" && Boolean(value.trim())).sort((left, right) => left.localeCompare(right))
+    });
   } catch (error) { return apiError(error); }
 }
 
