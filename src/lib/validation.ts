@@ -19,6 +19,12 @@ const movementInputSchema = z.object({
   transitType: z.string().trim().min(1).max(100).transform(value => value.toUpperCase()),
   qty: z.unknown(),
   conversionMaterialId: z.string().regex(/^[a-fA-F0-9]{24}$/).transform(value => value.toLowerCase()).optional(),
+  conversionCategory: z.string().trim()
+    .transform(value => value.toUpperCase().replace(/\s+/g, " "))
+    .refine(
+      value => value === "GOOD STOCK" || value === "DAMAGE STOCK",
+      "Conversion category must be Good Stock or Damage Stock."
+    ).optional(),
   conversionQty: z.coerce.number().finite().positive().optional(),
   conversionBinNo: z.string().trim().toUpperCase().regex(/^[A-Z]*[0-9]+$/).optional(),
   shortageKg: z.coerce.number().finite().min(0).optional().default(0),
@@ -62,7 +68,7 @@ const movementInputSchema = z.object({
   }
   const conversionType = isConversionTransitType(input.transitType);
   const hasConversionData = Boolean(
-    input.conversionMaterialId || input.conversionQty !== undefined || input.conversionBinNo
+    input.conversionMaterialId || input.conversionCategory || input.conversionQty !== undefined || input.conversionBinNo
   );
   if (conversionType && input.type !== "OUTWARD") {
     ctx.addIssue({

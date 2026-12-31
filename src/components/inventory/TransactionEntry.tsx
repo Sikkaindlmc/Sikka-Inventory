@@ -2,7 +2,7 @@
 import Link from "next/link";
 import useSWR from "swr";
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { LockKeyhole, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, LockKeyhole, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { notifyNative } from "@/lib/webDownloads";
 import { api, fetcher, fmt } from "@/lib/client";
@@ -20,6 +20,7 @@ import { useI18n } from "@/i18n";
 import TruckNumberField from "@/components/inventory/TruckNumberField";
 import { isValidIndianTruckNumber, INDIAN_TRUCK_NUMBER_MESSAGE } from "@/lib/vehicleRegistration";
 import { financialYearBounds } from "@/lib/financialYear";
+import { standardCategoryBucket } from "@/lib/stackCardCategoryStock";
 
 type StackCardCategoryOption = { _id: string; name: string };
 type PendingBinTransfer = {
@@ -40,6 +41,9 @@ function nowLocal() {
 function cardMaterial(card?: StackCard) {
   return card && typeof card.materialId === "object" ? card.materialId as Material : undefined;
 }
+function isDamageCategory(category: string) {
+  return standardCategoryBucket(category) === "damage";
+}
 function createRequestId() { return crypto.randomUUID().replaceAll("-", "").slice(0, 24); }
 
 export default function TransactionEntry({ type, user, options: suppliedOptions, financialYear, onClose, onSaved }: { type: "INWARD" | "OUTWARD" | "OPENING"; user: User; options?: StockOptions; financialYear: string; onClose: () => void; onSaved: (stackCardId?: string) => void }) {
@@ -49,7 +53,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   const [values, setValues] = useState({
     plantCode: user.role !== "admin" && user.accessPlants.length === 1 ? user.accessPlants[0] : "",
     binNo: "", stackCardId: "", materialId: "", categoryId: "", transitType: "", dateTime: nowLocal(),
-    qty: "", truckNo: "", documentNo: "", conversionMaterialId: "", conversionBinNo: ""
+    qty: "", truckNo: "", documentNo: "", conversionMaterialId: "", conversionCategory: "", conversionBinNo: ""
   });
   const [busy, setBusy] = useState(false);
   const [duplicateError, setDuplicateError] = useState("");
@@ -64,17 +68,17 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
       ...old, [key]: value,
       ...(key === "plantCode" ? {
         binNo: "", stackCardId: "", materialId: "", categoryId: "", transitType: "",
-        conversionMaterialId: "", conversionBinNo: ""
+        conversionMaterialId: "", conversionCategory: "", conversionBinNo: ""
       } : {}),
       ...(key === "binNo" || key === "stackCardId" ? { transitType: "" } : {}),
       ...(key === "binNo" || key === "stackCardId"
-        ? { conversionMaterialId: "", conversionBinNo: "" }
+        ? { conversionMaterialId: "", conversionCategory: "", conversionBinNo: "" }
         : {}),
       ...(key === "binNo" ? { stackCardId: "" } : {}),
       ...(key === "materialId" ? { categoryId: "" } : {}),
-      ...(key === "conversionMaterialId" ? { conversionBinNo: "" } : {}),
+      ...(key === "conversionMaterialId" || key === "conversionCategory" ? { conversionBinNo: "" } : {}),
       ...(key === "transitType" && !isConversionTransitType(value)
-        ? { conversionMaterialId: "", conversionBinNo: "" }
+        ? { conversionMaterialId: "", conversionCategory: "", conversionBinNo: "" }
         : {}),
       ...(key === "transitType" && (isConversionTransitType(value) || isInternalTransfer(value))
         ? { truckNo: "", documentNo: "" }
@@ -125,7 +129,10 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
     cardListKey, fetcher, { revalidateOnMount: true, dedupingInterval: 0 }
   );
   const stackCards = cardList?.items || [];
-  const selectedCard = stackCards.find(card => card._id === values.stackCardId);
+  const selectableStackCards = type === "OUTWARD"
+    ? stackCards.filter(card => (card.balance ?? 0) > 0)
+    : stackCards;
+  const selectedCard = selectableStackCards.find(card => card._id === values.stackCardId);
   const transactionMaterial = cardMaterial(selectedCard);
   const selectedCardMaterialId = selectedCard
     ? String(typeof selectedCard.materialId === "object" ? selectedCard.materialId._id : selectedCard.materialId)
@@ -135,8 +142,8 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
     isConversionMaterialAllowed(selectedCardMaterialId, material._id)
   );
   const selectedConversionMaterial = conversionMaterials.find(material => material._id === values.conversionMaterialId);
-  const conversionBinsKey = isConversion && values.plantCode && values.conversionMaterialId
-    ? `/api/stack-cards?view=bins&financialYear=${encodeURIComponent(financialYear)}&plantCode=${encodeURIComponent(values.plantCode)}&materialId=${encodeURIComponent(values.conversionMaterialId)}`
+  const conversionBinsKey = isConversion && values.plantCode && values.conversionMaterialId && values.conversionCategory
+    ? `/api/stack-cards?view=bins&financialYear=${encodeURIComponent(financialYear)}&plantCode=${encodeURIComponent(values.plantCode)}&materialId=${encodeURIComponent(values.conversionMaterialId)}&category=${encodeURIComponent(values.conversionCategory)}`
     : null;
   const {
     data: conversionBinsData,
@@ -161,6 +168,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
   const configuredTransitType = transitTypes.some(option => normalizeTransitType(option.transitType) === normalizeTransitType(values.transitType));
   const conversionSelectionComplete = !isConversion || Boolean(
     selectedConversionMaterial &&
+    values.conversionCategory &&
     Number.isFinite(Number(values.qty)) &&
     Number(values.qty) > 0 &&
     values.conversionBinNo &&
@@ -248,9 +256,9 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
     ) set("categoryId", "");
   }, [type, values.categoryId, categoryOptionsData, selectedPlant?._id]);
   useEffect(() => {
-    if (stackCards.length === 1 && values.stackCardId !== stackCards[0]._id) set("stackCardId", stackCards[0]._id);
-    else if (values.stackCardId && !stackCards.some(card => card._id === values.stackCardId)) set("stackCardId", "");
-  }, [stackCards, values.stackCardId]);
+    if (selectableStackCards.length === 1 && values.stackCardId !== selectableStackCards[0]._id) set("stackCardId", selectableStackCards[0]._id);
+    else if (values.stackCardId && !selectableStackCards.some(card => card._id === values.stackCardId)) set("stackCardId", "");
+  }, [selectableStackCards, values.stackCardId]);
   useEffect(() => {
     if (
       type !== "OPENING" &&
@@ -313,7 +321,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
         return;
       }
       if (isConversion && !conversionSelectionComplete) {
-        toast.error(t("Select a conversion material and an available BIN."));
+        toast.error(t("Select a conversion material, category and an available BIN."));
         return;
       }
       const quantity = Number(values.qty);
@@ -381,6 +389,7 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
             } : {}),
             ...(isConversion ? {
               conversionMaterialId: values.conversionMaterialId,
+              conversionCategory: values.conversionCategory,
               conversionQty: Number(values.qty),
               conversionBinNo: values.conversionBinNo
             } : {}),
@@ -475,20 +484,33 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
         {duplicateError && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{duplicateError}</p>}
       </> : <>
         {values.binNo && <Field label="Material (Category)" required>
-          <select required value={values.stackCardId} disabled={cardsLoading || Boolean(cardsError) || !stackCards.length} onChange={e => set("stackCardId", e.target.value)} className={selectClass}>
-            <option value="">{cardsLoading ? t("Loading Stack Cards…") : cardsError ? t("Unable to load materials") : t("Select material")}</option>
-            {stackCards.map(card => {
-              const material = cardMaterial(card);
-              return <option key={card._id} value={card._id}>{material?.materialCode || ""} · {material?.materialName || t("Material")} ({card.category})</option>;
-            })}
-          </select>
+          {type === "OUTWARD" ? (
+            <OutwardMaterialCategorySelect
+              value={values.stackCardId}
+              disabled={cardsLoading || Boolean(cardsError) || !selectableStackCards.length}
+              loading={cardsLoading}
+              hasError={Boolean(cardsError)}
+              cards={selectableStackCards}
+              placeholder={cardsLoading ? t("Loading Stack Cards…") : cardsError ? t("Unable to load materials") : !stackCards.length ? t("Create a Stack Card first") : !selectableStackCards.length ? t("No stock available in this BIN") : t("Select material")}
+              onChange={value => set("stackCardId", value)}
+            />
+          ) : (
+            <select required value={values.stackCardId} disabled={cardsLoading || Boolean(cardsError) || !stackCards.length} onChange={e => set("stackCardId", e.target.value)} className={selectClass}>
+              <option value="">{cardsLoading ? t("Loading Stack Cards…") : cardsError ? t("Unable to load materials") : t("Select material")}</option>
+              {stackCards.map(card => {
+                const material = cardMaterial(card);
+                return <option key={card._id} value={card._id}>{material?.materialCode || ""} · {material?.materialName || t("Material")} ({card.category})</option>;
+              })}
+            </select>
+          )}
           {cardsError && <p role="alert" className="mt-1 text-xs text-red-600">{cardsError.message}</p>}
-          {!cardsLoading && !stackCards.length && <p role="status" className="mt-1 text-xs text-amber-700">{t("Create a Stack Card first")}</p>}
+          {!cardsLoading && !cardsError && !stackCards.length && <p role="status" className="mt-1 text-xs text-amber-700">{t("Create a Stack Card first")}</p>}
+          {type === "OUTWARD" && !cardsLoading && !cardsError && stackCards.length > 0 && !selectableStackCards.length && <p role="status" className="mt-1 text-xs text-amber-700">{t("No stock available in this BIN")}</p>}
         </Field>}
         {selectedCard && <div className="grid gap-3 rounded-xl bg-canvas p-3 sm:grid-cols-3">
           <Info label="Material" value={`${transactionMaterial?.materialCode || ""} · ${transactionMaterial?.materialName || "—"}`}/>
           <Info label="Qty type" value={transactionMaterial?.qtyType || selectedCard.qtyType}/>
-          <div><p className="text-[10px] font-semibold uppercase text-slate-400">{t("Category")}</p><p className="mt-1 flex items-center gap-1.5 text-xs font-medium"><LockKeyhole size={13} aria-hidden="true"/>{selectedCard.category}</p></div>
+          <div><p className="text-[10px] font-semibold uppercase text-slate-400">{t("Category")}</p><p className={`mt-1 flex items-center gap-1.5 text-xs font-medium ${type === "OUTWARD" && isDamageCategory(selectedCard.category) ? "font-semibold text-red-600" : ""}`}><LockKeyhole size={13} aria-hidden="true"/>{selectedCard.category}</p></div>
         </div>}
         <Field label="Available Qty"><div aria-readonly="true" className="flex min-h-11 flex-col justify-center rounded-xl border border-line bg-slate-50 px-3 py-2 text-sm font-semibold">
           {stockKey ? <>{fmt(available)} {selectedQtyType || ""}<span className="mt-1 text-[10px] font-normal text-slate-500">{fmt(availableWeightKg)} KG available</span></> : "Select a Stack Card"}
@@ -517,19 +539,27 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
               </option>)}
             </select>
           </Field>
+          <Field label="Category" required>
+            <select required value={values.conversionCategory}
+              onChange={event => set("conversionCategory", event.target.value)} className={selectClass}>
+              <option value="">{t("Select category")}</option>
+              <option value="Good Stock">{t("Good Stock")}</option>
+              <option value="Damage Stock">{t("Damage Stock")}</option>
+            </select>
+          </Field>
           <Field label="BIN Selection" required>
-            <select required disabled={!values.conversionMaterialId || conversionBinsLoading || Boolean(conversionBinsError) || !conversionBins.length}
+            <select required disabled={!values.conversionMaterialId || !values.conversionCategory || conversionBinsLoading || Boolean(conversionBinsError) || !conversionBins.length}
               value={values.conversionBinNo} onChange={event => set("conversionBinNo", event.target.value)} className={selectClass}>
-              <option value="">{!values.conversionMaterialId ? t("Select conversion material first")
+              <option value="">{!values.conversionMaterialId || !values.conversionCategory ? t("Select conversion material and category first")
                 : conversionBinsLoading ? t("Loading BINs…")
                   : conversionBinsError ? t("Unable to load BINs")
-                    : !conversionBins.length ? t("No BINs available for this conversion material")
+                    : !conversionBins.length ? t("No BIN available")
                       : t("Select BIN")}</option>
               {conversionBins.map(bin => <option key={bin} value={bin}>{bin}</option>)}
             </select>
             {conversionBinsError && <p role="alert" className="mt-1 text-xs text-red-600">{conversionBinsError.message}</p>}
-            {!conversionBinsLoading && !conversionBinsError && values.conversionMaterialId && !conversionBins.length &&
-              <p role="status" className="mt-1 text-xs text-amber-700">{t("No BINs available for this conversion material")}</p>}
+            {!conversionBinsLoading && !conversionBinsError && values.conversionMaterialId && values.conversionCategory && !conversionBins.length &&
+              <p role="status" className="mt-1 text-xs text-amber-700">{t("No BIN available")}</p>}
           </Field>
         </>}
         {type === "OUTWARD" && binTransfer && <Field label="Shortage KG">
@@ -625,5 +655,152 @@ export default function TransactionEntry({ type, user, options: suppliedOptions,
       {type === "OPENING" && !ranges.length && values.plantCode && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{t("No BIN ranges are set up for this plant.")}</p>}
     </form>
   </Modal>;
+}
+function OutwardMaterialCategorySelect({
+  value,
+  disabled,
+  loading,
+  hasError,
+  cards,
+  placeholder,
+  onChange
+}: {
+  value: string;
+  disabled: boolean;
+  loading: boolean;
+  hasError: boolean;
+  cards: StackCard[];
+  placeholder: string;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const listboxId = "outward-material-category-listbox";
+  const selected = cards.find(card => card._id === value);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [open]);
+
+  useEffect(() => {
+    if (disabled || loading || hasError) setOpen(false);
+  }, [disabled, loading, hasError]);
+
+  function labelFor(card: StackCard) {
+    const material = cardMaterial(card);
+    return `${material?.materialCode || ""} · ${material?.materialName || t("Material")} (${card.category})`;
+  }
+
+  function selectCard(cardId: string) {
+    onChange(cardId);
+    setOpen(false);
+    setActiveIndex(-1);
+  }
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
+    if (disabled) return;
+    if (event.key === "Escape") {
+      setOpen(false);
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (!open) {
+        setOpen(true);
+        const currentIndex = cards.findIndex(card => card._id === value);
+        setActiveIndex(currentIndex >= 0 ? currentIndex : 0);
+      } else if (cards.length) {
+        setActiveIndex(index => (index + 1) % cards.length);
+      }
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!open) {
+        setOpen(true);
+        const currentIndex = cards.findIndex(card => card._id === value);
+        setActiveIndex(currentIndex >= 0 ? currentIndex : cards.length - 1);
+      } else if (cards.length) {
+        setActiveIndex(index => (index <= 0 ? cards.length - 1 : index - 1));
+      }
+      return;
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      if (open && activeIndex >= 0 && cards[activeIndex]) {
+        selectCard(cards[activeIndex]._id);
+      } else {
+        setOpen(current => !current);
+        const currentIndex = cards.findIndex(card => card._id === value);
+        setActiveIndex(currentIndex >= 0 ? currentIndex : -1);
+      }
+    }
+  }
+
+  const selectedIsDamage = Boolean(selected && isDamageCategory(selected.category));
+  const activeOptionId = open && activeIndex >= 0 && cards[activeIndex]
+    ? `${listboxId}-option-${cards[activeIndex]._id}`
+    : undefined;
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        role="combobox"
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        aria-activedescendant={activeOptionId}
+        aria-required="true"
+        disabled={disabled}
+        onClick={() => {
+          if (disabled) return;
+          setOpen(current => !current);
+          const currentIndex = cards.findIndex(card => card._id === value);
+          setActiveIndex(currentIndex >= 0 ? currentIndex : -1);
+        }}
+        onKeyDown={handleKeyDown}
+        className={`${selectClass} flex items-center justify-between gap-2 text-left disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 ${selectedIsDamage ? "font-medium text-red-600" : selected ? "text-ink" : "text-slate-500"}`}
+      >
+        <span className="truncate">{selected ? labelFor(selected) : placeholder}</span>
+        <ChevronDown size={16} className={`shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true"/>
+      </button>
+      {open && cards.length > 0 && (
+        <ul
+          id={listboxId}
+          role="listbox"
+          className="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-xl border border-line bg-white py-1 shadow-lg"
+        >
+          {cards.map((card, index) => {
+            const isSelected = card._id === value;
+            const isActive = index === activeIndex;
+            const isDamage = isDamageCategory(card.category);
+            return (
+              <li
+                key={card._id}
+                id={`${listboxId}-option-${card._id}`}
+                role="option"
+                aria-selected={isSelected}
+                onMouseEnter={() => setActiveIndex(index)}
+                onClick={() => selectCard(card._id)}
+                className={`flex min-h-11 cursor-pointer items-center px-3 py-2 text-sm transition-colors ${isDamage ? "font-medium text-red-600" : "text-ink"} ${isActive || isSelected ? "bg-canvas" : "bg-white"} hover:bg-canvas`}
+              >
+                <span className="truncate">{labelFor(card)}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
 }
 function Info({ label, value }: { label: string; value: string }) { const { t } = useI18n(); return <div><p className="text-[10px] font-semibold uppercase text-slate-400">{t(label)}</p><p className="mt-1 text-xs font-medium">{value}</p></div>; }

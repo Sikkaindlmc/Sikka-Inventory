@@ -16,6 +16,7 @@ import { allocateTransferWeight, assertTransferWeightAvailable, calculateBinTran
 import type { StackCardRecord } from "@/models/StackCard";
 import type { MaterialRecord } from "@/models/Material";
 import { getStackCardAvailability } from "@/lib/stackCardAvailability";
+import { categoryNameVariants } from "@/lib/stackCardCategoryStock";
 import { convertQuantity, quantityKg } from "@/lib/weightCalc";
 import {
   duplicateTransactionMessage, matchesDuplicateTransaction, shouldCheckTransactionDuplicate,
@@ -246,16 +247,23 @@ async function postHandler(request: Request) {
     if (user.role !== "admin" && !user.accessPlants.includes(plantCode)) throw new Error("FORBIDDEN");
     await connectDB();
     const conversionType = input.type === "OUTWARD" && isConversionTransitType(input.transitType);
+    const conversionCategoryVariants = conversionType && input.conversionCategory
+      ? categoryNameVariants(input.conversionCategory).map(variant => variant.toUpperCase())
+      : [];
+    if (conversionType && !input.conversionCategory) {
+      throw new Error("Select a conversion category (Good Stock or Damage Stock).");
+    }
     const conversionDestination = conversionType
       ? await StackCard.findOne({
         plantCode,
         financialYear,
         binNo: input.conversionBinNo,
-        materialId: new mongoose.Types.ObjectId(input.conversionMaterialId!)
+        materialId: new mongoose.Types.ObjectId(input.conversionMaterialId!),
+        category: { $in: conversionCategoryVariants }
       }).sort({ category: 1, _id: 1 }).select("_id").lean()
       : null;
     if (conversionType && !conversionDestination) {
-      throw new Error("Choose a BIN available for the conversion material in this plant.");
+      throw new Error("No BIN available for the selected conversion material and category.");
     }
     const lockIds = Array.from(new Set([
       input.stackCardId,
@@ -288,8 +296,9 @@ async function postHandler(request: Request) {
             existing.dateTime.getTime() === input.dateTime.getTime();
           const sameConversionRequest = isConversionTransitType(input.transitType)
             ? String(existing.conversionMaterialId || "") === input.conversionMaterialId &&
+              (existing.conversionCategory || "") === (input.conversionCategory || "") &&
               existing.conversionBinNo === input.conversionBinNo
-            : !existing.conversionMaterialId && existing.conversionQty === undefined && !existing.conversionBinNo;
+            : !existing.conversionMaterialId && !existing.conversionCategory && existing.conversionQty === undefined && !existing.conversionBinNo;
           const sameTransferRequest = binTransfer && input.type === "OUTWARD" &&
             (existing.shortageKg || 0) === input.shortageKg &&
             JSON.stringify((existing.transferInitialAllocations || []).map(item => [String(item.stackCardId), item.qty])) ===
@@ -342,8 +351,9 @@ async function postHandler(request: Request) {
           conversionStackCard = await StackCard.findById(conversionDestination?._id).session(session);
           if (!conversionStackCard || conversionStackCard.plantCode !== plantCode ||
               conversionStackCard.binNo !== input.conversionBinNo ||
-              !conversionStackCard.materialId.equals(conversionMaterial._id)) {
-            throw new Error("Choose a BIN available for the conversion material in this plant.");
+              !conversionStackCard.materialId.equals(conversionMaterial._id) ||
+              !conversionCategoryVariants.includes(conversionStackCard.category.toUpperCase())) {
+            throw new Error("No BIN available for the selected conversion material and category.");
           }
           if (input.dateTime < conversionStackCard.openingDateTime) {
             throw new Error("Conversion date cannot be before the destination Stack Card opening date-time.");
@@ -470,7 +480,7 @@ async function postHandler(request: Request) {
             documentNo: transferDocumentNo,
             truckNo: shortageKg > 0 ? `LOSS - ${shortageKg} KG` : ""
           } : {}),
-          ...(conversionType ? { conversionQty: convertedQuantity } : {}),
+          ...(conversionType ? { conversionQty: convertedQuantity, conversionCategory: input.conversionCategory } : {}),
           createdBy: { userId: new mongoose.Types.ObjectId(user.id), fullName: user.fullName }
           , supervisorName: user.fullName
         }], { session });
@@ -504,6 +514,7 @@ async function postHandler(request: Request) {
               previousValues: {},
               newValues: {
                 conversionMaterialId: String(conversionMaterial._id),
+                conversionCategory: input.conversionCategory,
                 conversionQty: convertedQuantity,
                 conversionBinNo: conversionStackCard.binNo,
                 conversionTransactionId: String(conversionInward._id)

@@ -10,6 +10,7 @@ import { withApiResponse } from "@/lib/apiResponse";
 import { materialPlantFilter } from "@/lib/materialPlants";
 import { stockBalanceAccumulators } from "@/lib/stockAggregation";
 import { openingQuantitySchema } from "@/lib/openingQuantity";
+import { categoryNameVariants } from "@/lib/stackCardCategoryStock";
 import { resolveUserFinancialYear, financialYearBounds } from "@/lib/financialYear";
 
 const createSchema = z.object({
@@ -70,6 +71,12 @@ async function getHandler(request: Request) {
     }
     if (view === "bins") {
       if (!plantCode) throw new Error("Choose a plant.");
+      const category = url.searchParams.get("category") || "";
+      if (category.trim()) {
+        filter.category = {
+          $in: categoryNameVariants(category).map(variant => variant.toUpperCase())
+        };
+      }
       const bins = await StackCard.distinct("binNo", filter);
       bins.sort((left, right) => {
         const leftBin = parseBinCode(left);
